@@ -1,0 +1,208 @@
+# ccmon
+
+tmux で並行して動かしている Claude Code セッションを一覧表示し、選んだセッションの pane に移動するツールです。
+
+```text
+  REPOSITORY       TASK          STATUS       STARTED      TARGET  SUMMARY
+> game-project     UI layout     Working      12/10 10:20  work:0.0  レイアウトを調整して
+  game-project     Unknown       Needs Input  12/10 10:35  work:1.0  Steam API を調べて
+  another-project  code-review   Waiting      12/10 11:00  work:2.1  この差分をレビューして
+  j/k: select  enter: jump  r: refresh  q: quit
+```
+
+Claude Code の hook がセッションの状態をファイルに記録し、`ccmon` がそれを読みます。常駐プロセスや DB はありません。
+
+## 必要なもの
+
+- Linux（プロセスの確認に `/proc` を使うため、macOS では Lima などの VM 内で使います）
+- Bash 5、tmux、jq、flock、git、column（util-linux）
+- fzf（`ccmon ui` で使います。0.75 で確認しています。`every()` と `--id-nth` がない版では動きません）
+
+確認した環境は Claude Code 2.1.337、tmux 3.6、jq 1.8.2 です。
+
+## 導入せずに試す
+
+`--plugin-dir` を使うと、そのセッションだけ hook が有効になります。`~/.claude/settings.json` は変わりません。リポジトリのルートで、tmux 内から実行します。
+
+```bash
+claude --plugin-dir "$PWD"
+```
+
+別の window で一覧を開きます。
+
+```bash
+bin/ccmon ui
+```
+
+記録は `~/.local/state/agent-monitor/` に作られます。不要になったら、このディレクトリを削除してください。
+
+## 導入
+
+以下はリポジトリのルートで実行します。
+
+1. 設定をバックアップします。
+
+   ```bash
+   cp ~/.claude/settings.json ~/.claude/settings.json.before-ccmon
+   ```
+
+2. plugin を導入します。
+
+   ```bash
+   claude plugin marketplace add "$PWD"
+   claude plugin install ccmon@tmux-cc-monitor
+   ```
+
+3. `ccmon` コマンドを `PATH` の通った場所にリンクします。
+
+   ```bash
+   ln -s "$PWD/bin/ccmon" ~/.local/bin/ccmon
+   ```
+
+導入で変わるもの:
+
+- `~/.claude/settings.json` に `extraKnownMarketplaces.tmux-cc-monitor` と `enabledPlugins["ccmon@tmux-cc-monitor"]` が追加されます。登録済みの hook は変更されず、ccmon の hook は並んで実行されます。
+- `~/.claude/plugins/` に plugin の情報とリポジトリのコピーが作られます。コピーには gitignore 対象のファイル（`tmp/` など）も含まれます。
+- すべてのプロジェクトのセッションが記録対象になります。
+- plugin が有効な間は、Claude の Bash の `PATH` にも `ccmon` が入ります。
+
+リポジトリを移動すると plugin とリンクが壊れます。移動する場合は、削除してから導入し直してください。
+
+## 導入後の確認
+
+`ccmon` は、確認用のセッションと同じ tmux サーバーで実行します。導入前から起動している Claude Code は一覧に出ないので、起動し直してください。
+
+### 準備
+
+tmux の window を 3 つ使います。
+
+| window | 実行するもの |
+|---|---|
+| monitor | `ccmon ui` |
+| A | 任意のリポジトリで `claude` |
+| B | 別のリポジトリで `claude` |
+
+monitor の window は次のコマンドでも作れます。
+
+```bash
+tmux new-window -n agent-monitor 'ccmon ui'
+```
+
+### 手順
+
+各操作のあと、monitor の表示は数秒以内に変わります。
+
+| # | 操作 | 期待する結果 |
+|---|---|---|
+| 1 | A と B を起動する | 2 行表示され、リポジトリ名と開始日時が正しい。STATUS は Idle |
+| 2 | A でプロンプトを送る | A が Working になり、SUMMARY にプロンプトの先頭が出る |
+| 3 | A の応答が終わるのを待つ | Waiting になる |
+| 4 | A で `! ccmon name 確認用` を実行する | TASK が「確認用」になる |
+| 5 | A で権限確認が出る操作を依頼し、確認画面のままにする | Needs Input になる |
+| 6 | 承認する | Working に戻り、応答後に Waiting になる |
+| 7 | A に長い文章を書かせ、途中で Esc を押す | Waiting（出力前に押した場合は Idle）になる |
+| 8 | monitor で B の行を選び、Enter を押す | B の pane に移動する。monitor は動いたまま |
+| 9 | B で `/exit` する | B の行が消える |
+| 10 | A の window を閉じる | A の行が消える |
+
+手順 5 は、`~/.claude/settings.json` の許可ルールで自動承認される操作では確認できません。
+
+### hook の実行元の確認
+
+手順 1 のあとに実行します。
+
+```bash
+jq -r .hook_path ~/.local/state/agent-monitor/sessions/*.json
+```
+
+表示されたパスで、[更新](#更新) の方法が決まります。
+
+### うまくいかないとき
+
+| 症状 | 確認すること |
+|---|---|
+| 一覧に何も出ない | `claude plugin list` で ccmon が enabled か。Claude Code を導入後に起動したか |
+| 状態ファイルが作られない | `ls ~/.local/state/agent-monitor/sessions/`。`jq` と `flock` が Claude Code の `PATH` にあるか |
+| Enter で移動しない | monitor の下部に理由が出ます。monitor と対象が同じ tmux サーバーにあるか |
+| TARGET が `-` | Claude Code を tmux の外で起動しています |
+
+## 使い方
+
+| コマンド | 内容 |
+|---|---|
+| `ccmon ui` | 対話的な一覧。2 秒ごとに更新します |
+| `ccmon list` | 一覧を 1 回だけ表示します |
+| `ccmon name 名前` | 現在の pane のセッションに名前を付けます |
+| `ccmon name -t %3 名前` | pane ID かセッション ID を指定して名前を付けます |
+| `ccmon jump %3` | pane ID かセッション ID の pane に移動します |
+
+`ccmon ui` のキー操作:
+
+| キー | 操作 |
+|---|---|
+| ↑ / k、↓ / j | 選択 |
+| Enter、ダブルクリック | 選んだセッションの pane に移動 |
+| r | 一覧を更新 |
+| q、Esc | 終了 |
+
+TASK は `ccmon name` で付けた名前、`claude --name` か `/rename` の名前、`Unknown` の順で表示します。
+
+| STATUS | 意味 |
+|---|---|
+| Working | 作業中 |
+| Needs Input | 権限確認、質問、プラン承認などを待っている |
+| Waiting | 応答が終わり、次の指示を待っている |
+| Idle | 起動しただけ、または状態を特定できない |
+
+終了したセッションは一覧に出ません。記録は 24 時間後、次に一覧を表示したときに削除します。
+
+## 保存する情報
+
+`~/.local/state/agent-monitor/`（所有者だけが読めます）に、セッションごとの JSON を保存します。
+
+- 直近のプロンプトの先頭 60 文字
+- セッション名と、`ccmon name` で付けた名前
+- 作業ディレクトリ、リポジトリ名、transcript と hook のパス
+- tmux の pane とソケット、Claude のプロセス ID
+
+プロンプトの全文と、ツールの入出力は保存しません。保存先は環境変数 `AGENT_MONITOR_STATE_DIR` で変えられます。この場合は、Claude Code と `ccmon` の両方に設定してください。
+
+## 更新
+
+[hook の実行元](#hook-の実行元の確認)によって方法が異なります。
+
+| 実行元 | 更新方法 |
+|---|---|
+| このリポジトリ | `git pull` などで更新し、Claude Code を起動し直します。作業中の変更も、そのまま次のセッションに反映されます |
+| `~/.claude/plugins/cache/` 配下 | `.claude-plugin/plugin.json` の `version` を上げ、`claude plugin update ccmon@tmux-cc-monitor` を実行して起動し直します |
+
+`ccmon` コマンドはリンクなので、リポジトリの内容がすぐに反映されます。
+
+## 削除
+
+```bash
+claude plugin uninstall ccmon@tmux-cc-monitor
+claude plugin marketplace remove tmux-cc-monitor
+rm ~/.local/bin/ccmon
+rm -r ~/.local/state/agent-monitor
+```
+
+設定を戻しきれない場合は、`~/.claude/settings.json.before-ccmon` と見比べてください。バックアップを上書きで戻すと、導入後に加えた設定も失われます。
+
+## 制限
+
+- 中断や権限の拒否では hook が発火しないため、transcript の内容と画面の変化から判定しています。Claude Code の更新で判定が外れる可能性があります。
+- 画面に時計などが常に表示される設定では、出力前の中断が Working のままになります。次の操作で正しい状態に戻ります。
+- 同じ tmux サーバーに複数のクライアントを attach した場合は、最後に操作したクライアントが移動する想定です（未確認）。
+- hook の導入前から起動しているセッションは検出しません。
+
+## 開発
+
+テストには bats と shellcheck を使います。tmux を使うテストは専用のサーバーを立てるので、普段の tmux には影響しません。
+
+```bash
+bats tests
+shellcheck bin/ccmon hooks/ccmon-hook
+```
+
+設計の経緯と検証結果は [docs/implementation_plan.md](docs/implementation_plan.md) にあります。
