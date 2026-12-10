@@ -148,3 +148,10 @@ sub() { printf '{"agent_id":"%s","tool_name":"%s"}' "$1" "$2"; }
   wait
   [ "$(field '.pending | length')" = 20 ]
 }
+
+@test "records the host pane only when it looks like a pane id" {
+  CCMON_HOST_PANE=%12 send SessionStart
+  [ "$(field .host_pane)" = %12 ]
+  CCMON_HOST_PANE='x;y' send SessionStart '{"source":"resume"}'
+  [ "$(field '.host_pane // "none"')" = none ]
+}

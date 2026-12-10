@@ -82,6 +82,13 @@ transcript の時刻は小数秒付きで、jq の `fromdateiso8601` に渡す�
 - tmux のテストは専用サーバー（`tmux -L`）で行う。
 - 既存セッションの検出は MVP に含めない。
 
+## VM で Claude Code、ホストで tmux の構成
+
+- ホストの pane ID は `limactl shell <vm> env CCMON_HOST_PANE="$TMUX_PANE" ...` で渡す。`limactl shell` は `~/.ssh/config` を読まないため、`SendEnv` は使えない。
+- hook は `host_pane` に記録する。`tmux_pane` に入れると、VM 側の生存確認が pane なしと判定して Ended にする。
+- `ccmon ui --vm` は `limactl shell` で `ccmon rows` を取得し、ホストの tmux で移動する。VM からホストへの接続経路は作らない。
+- VM の出力はホストの端末に表示されるので、制御文字を取り除く。
+
 ## Phase 0 の検証結果（Claude Code 2.1.337、tmux 3.6）
 
 - Hook で `TMUX_PANE` と `session_id` を取得できる。

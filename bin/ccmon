@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Usage: ccmon ui
+# Usage: ccmon ui [--vm LIMA_INSTANCE]
 #        ccmon list
 #        ccmon name [-t %PANE | -t SESSION_ID] NAME
 #        ccmon jump %PANE | SESSION_ID
 set -u -o pipefail
+((BASH_VERSINFO[0] >= 5)) || { echo 'ccmon: bash 5 or later is required' >&2; exit 1; }
 umask 077
 shopt -s nullglob
 
@@ -13,6 +14,7 @@ KEEP_ENDED=86400
 SCREEN_GRACE=5
 # Long enough for the elapsed-seconds counter of a working Claude to change.
 SCREEN_INTERVAL=1.2
+VM_TIMEOUT=5
 HELP='j/k: select  enter: jump  r: refresh  q: quit'
 
 SET_STATUS='.status = (if .base_status != "ended" and (.pending | length) > 0 then "needs_input" else .base_status end)'
@@ -32,7 +34,7 @@ def one_line: gsub("[[:space:][:cntrl:]]+"; " ");
   (.tmux_socket // ""), (.tmux_pane // ""), (.transcript_path // ""),
   (.repository // "Unknown" | one_line),
   (.task_name // .session_title // "Unknown" | one_line),
-  (.summary // "" | one_line)
+  (.summary // "" | one_line), (.host_pane // "")
 ] | map(tostring) | join("\u001f")'
 
 # Prints the epoch time of the interrupt marker if it ends the transcript.
@@ -88,12 +90,12 @@ claude_alive() {
 }
 
 collect() {
-  local file now id base status seen ended started pid start socket pane transcript repo task summary
+  local file now id base status seen ended started pid start socket pane transcript repo task summary host
   local target alive marker text i
   local -a suspects=() before=()
   now=${EPOCHSECONDS}
   for file in "$DIR"/sessions/*.json; do
-    IFS=$'\x1f' read -r id base status seen ended started pid start socket pane transcript repo task summary \
+    IFS=$'\x1f' read -r id base status seen ended started pid start socket pane transcript repo task summary host \
       < <(jq -r "$FIELDS" "$file" 2>/dev/null) || continue
 
     if [[ $base == ended ]]; then
@@ -125,23 +127,23 @@ collect() {
       text=$(screen "$socket" "$pane")
       if [[ $text != *'esc to interrupt'* ]]; then
         before+=("$text")
-        suspects+=("$(row "$id" "$seen" "$started" "$pane" "$socket" "$repo" "$task" "$target" "$summary")")
+        suspects+=("$(row "$id" "$seen" "$started" "$pane" "$socket" "$repo" "$task" "$target" "$host" "$summary")")
         continue
       fi
     fi
 
-    row "$started" "$id" "$pane" "$socket" "$repo" "$task" "$status" "$target" "$summary"
+    row "$started" "$id" "$repo" "$task" "$status" "$target" "$host" "$summary"
   done
 
   ((${#suspects[@]})) && sleep "$SCREEN_INTERVAL"
   for i in "${!suspects[@]}"; do
-    IFS=$'\x1f' read -r id seen started pane socket repo task target summary <<<"${suspects[i]}"
+    IFS=$'\x1f' read -r id seen started pane socket repo task target host summary <<<"${suspects[i]}"
     status=working
     if [[ $(without_notices "$(screen "$socket" "$pane")") == "$(without_notices "${before[i]}")" ]]; then
       status=idle
       update "$id" "$IDLE" --argjson seen "$seen"
     fi
-    row "$started" "$id" "$pane" "$socket" "$repo" "$task" "$status" "$target" "$summary"
+    row "$started" "$id" "$repo" "$task" "$status" "$target" "$host" "$summary"
   done
   find "$DIR/locks" -name '*.lock' -mmin +1440 2>/dev/null | while read -r file; do
     id=${file##*/}
@@ -149,19 +151,22 @@ collect() {
   done
 }
 
-# One tab-separated line per session after a header line. Field 1 is the session id.
+# One tab-separated line per session after a header line. Fields 1 and 2 are the session
+# id and the pane of the host's tmux, which is empty unless Claude runs in a VM.
 table() {
-  local started id pane socket repo task status target summary label
+  local started id repo task status target host summary label
+  printf '\t'
   printf '\t%s' REPOSITORY TASK STATUS STARTED TARGET SUMMARY
   echo
-  while IFS=$'\x1f' read -r started id pane socket repo task status target summary; do
+  while IFS=$'\x1f' read -r started id repo task status target host summary; do
     case $status in
       working) label=Working ;;
       waiting) label=Waiting ;;
       needs_input) label='*Needs Input' ;;
       *) label=Idle ;;
     esac
-    printf '%s\t' "$id" "$repo" "$task" "$label"
+    [[ $target == - && -n $host ]] && target=$host
+    printf '%s\t' "$id" "$host" "$repo" "$task" "$label"
     printf '%(%m/%d %H:%M)T\t' "$started"
     printf '%s\t%s\n' "$target" "$summary"
   done < <(collect | sort -n)
@@ -179,33 +184,87 @@ highlight() {
 
 list() {
   if [[ -t 1 ]]; then
-    table | cut -f2- | column -t -s $'\t' | highlight
+    table | cut -f3- | column -t -s $'\t' | highlight
   else
-    table | cut -f2- | column -t -s $'\t'
+    table | cut -f3- | column -t -s $'\t'
   fi
 }
 
-# "id<TAB>aligned columns", for fzf to show the columns and act on the id.
+# "id<TAB>host pane<TAB>aligned columns", for fzf to show the columns and act on the rest.
 rows() {
   local t
   t=$(table)
-  paste <(cut -f1 <<<"$t") <(cut -f2- <<<"$t" | column -t -s $'\t' | highlight)
+  paste <(cut -f1,2 <<<"$t") <(cut -f3- <<<"$t" | column -t -s $'\t' | highlight)
 }
+
+# Runs a command for at most SECONDS. macOS has no timeout(1).
+run_limited() {
+  local limit=$1 pid watchdog status
+  shift
+  "$@" &
+  pid=$!
+  # pkill first: limactl's ssh child would outlive it.
+  (sleep "$limit" && { pkill -P "$pid"; kill "$pid"; }) >/dev/null 2>&1 &
+  watchdog=$!
+  wait "$pid"
+  status=$?
+  kill "$watchdog" 2>/dev/null
+  return "$status"
+}
+
+# The VM's output reaches this terminal, so every control character is dropped and the
+# color is added on this side.
+vm_rows() {
+  local out t
+  out=$(mktemp) || return
+  # limactl would otherwise read the keystrokes meant for fzf.
+  if run_limited "$VM_TIMEOUT" limactl shell --workdir / "$CCMON_VM" \
+    sh -c 'NO_COLOR=1 "$HOME/.local/bin/ccmon" rows' </dev/null >"$out"; then
+    t=$(LC_ALL=C tr -d '\000-\010\013-\037\177' <"$out")
+    rm -f "$out"
+    highlight <<<"$t"
+  else
+    rm -f "$out"
+    return 1
+  fi
+}
+
+source_rows() { if [[ -n ${CCMON_VM-} ]]; then vm_rows; else rows; fi; }
 
 # The slow part stays out of fzf's reload, which blocks the cursor while --track
 # looks for the selected row.
 refresh() {
-  local file=$1
-  # fzf starts a new run while the previous one is still going.
-  exec 8>"$file.lock"
-  flock -n 8 || return 0
-  rows >"$file.tmp" && mv -f "$file.tmp" "$file" && printf 'reload-sync:cat %q' "$file"
+  local file=$1 recovered=
+  # fzf starts a new run while the previous one is still going. mkdir rather than flock,
+  # which macOS lacks.
+  mkdir "$file.lock" 2>/dev/null || return 0
+  # shellcheck disable=SC2064
+  trap "rmdir $(printf '%q' "$file.lock")" EXIT
+  if ! source_rows >"$file.tmp"; then
+    : >"$file.failed"
+    printf 'change-footer:cannot reach VM %s\n' "${CCMON_VM-}"
+    return
+  fi
+  mv -f "$file.tmp" "$file" || return
+  [[ -e $file.failed ]] && rm -f "$file.failed" && recovered="change-footer($HELP)+"
+  printf '%sreload-sync:cat %q' "$recovered" "$file"
 }
 
-# Prints the ui's footer after jumping to REF.
+# Jumps to a pane of this machine's tmux that the VM reported for a session.
+jump_host() {
+  [[ $1 =~ ^%[0-9]+$ ]] || { echo 'ccmon: no host pane recorded for this session' >&2; return 1; }
+  [[ -n $TMUX ]] || { echo 'ccmon: jump needs to run inside tmux' >&2; return 1; }
+  tmux switch-client -Z -t "$1"
+}
+
+# Prints the ui's footer after jumping to the session whose id and host pane are given.
 enter() {
   local error
-  error=$(jump "$1" 2>&1) || printf '%s\n' "$error"
+  if [[ -n ${CCMON_VM-} ]]; then
+    error=$(jump_host "${2-}" 2>&1)
+  else
+    error=$(jump "${1-}" 2>&1)
+  fi || printf '%s\n' "$error"
   printf '%s\n' "$HELP"
 }
 
@@ -216,21 +275,35 @@ ui() {
   # shellcheck disable=SC2064
   trap "rm -rf $(printf '%q' "$tmp")" EXIT
   refresh_cmd="$self refresh $(printf '%q' "$tmp/rows")"
+  export CCMON_VM=${1-}
   # The user's fzf defaults could rebind keys or turn the query input back on.
   unset FZF_DEFAULT_OPTS FZF_DEFAULT_OPTS_FILE
-  rows | fzf --with-shell 'bash -c' --ansi --no-input --no-sort --layout=reverse --pointer='>' \
-    --delimiter=$'\t' --with-nth=2 --id-nth=1 --track --header-lines=1 \
+  source_rows | fzf --with-shell 'bash -c' --ansi --no-input --no-sort --layout=reverse --pointer='>' \
+    --delimiter=$'\t' --with-nth=3 --id-nth=1 --track --header-lines=1 \
     --footer="$HELP" \
     --bind 'j:down,k:up,q:abort' \
     --bind "every(2):bg-transform:$refresh_cmd" \
     --bind "r:bg-transform:$refresh_cmd" \
-    --bind "enter:transform-footer:$self enter {1}" \
-    --bind "double-click:transform-footer:$self enter {1}"
+    --bind "enter:transform-footer:$self enter {1} {2}" \
+    --bind "double-click:transform-footer:$self enter {1} {2}"
   # 130 is fzf's status for quitting without a selection.
   [[ $? -eq 130 ]]
 }
 
-# Sets $id, $socket and $pane for the live session that REF (pane or session id) names.
+# Prints "pid:N" for the claude process this command runs under, if any.
+claude_ancestor() {
+  local pid=$PPID stat fields
+  while [[ $pid -gt 1 && -r /proc/$pid/stat ]]; do
+    [[ $(<"/proc/$pid/comm") == claude ]] && { echo "pid:$pid"; return; }
+    stat=$(<"/proc/$pid/stat")
+    read -ra fields <<<"${stat##*) }"
+    pid=${fields[1]}
+  done
+  return 1
+}
+
+# Sets $id, $socket and $pane for the live session that REF (pane id, session id or
+# "pid:N" of its claude) names.
 # A pane id only matches sessions on the current tmux server.
 find_session() {
   local ref=$1 file pid start
@@ -238,6 +311,7 @@ find_session() {
     IFS=$'\x1f' read -r id socket pane pid start < <(jq -r --arg ref "$ref" --arg socket "${TMUX%%,*}" '
       select(.base_status != "ended")
       | select(.session_id == $ref
+          or "pid:\(.claude_pid)" == $ref
           or (.tmux_pane == $ref and ($socket == "" or .tmux_socket == $socket)))
       | [.session_id, .tmux_socket // "", .tmux_pane // "", .claude_pid // "", .claude_start // ""]
       | map(tostring) | join("\u001f")' "$file") || continue
@@ -262,21 +336,37 @@ jump() {
 }
 
 name() {
-  local ref=${TMUX_PANE-} id socket pane
+  local ref='' id socket pane
   [[ ${1-} == -t ]] && { ref=${2-}; shift 2; }
-  [[ $# -eq 1 && -n $ref ]] || { echo 'usage: ccmon name [-t %PANE | -t SESSION_ID] NAME' >&2; return 2; }
+  [[ $# -eq 1 ]] || { echo 'usage: ccmon name [-t %PANE | -t SESSION_ID] NAME' >&2; return 2; }
+  if [[ -z $ref ]]; then
+    # The calling claude identifies the session even where there is no tmux pane.
+    ref=$(claude_ancestor) && find_session "$ref" 2>/dev/null || ref=${TMUX_PANE-}
+  fi
+  [[ -n $ref ]] || { echo 'ccmon: run this from a Claude session or its pane, or pass -t' >&2; return 2; }
   find_session "$ref" || return
   # shellcheck disable=SC2016
   update "$id" '.task_name = $name' --arg name "$1"
 }
 
-mkdir -p "$DIR/sessions" "$DIR/locks" || exit
+# With --vm this machine only displays, and keeps no state of its own.
+[[ ${1-} == ui && ${2-} == --vm || -n ${CCMON_VM-} ]] || mkdir -p "$DIR/sessions" "$DIR/locks" || exit
 case ${1-} in
-  ui) ui ;;
+  ui)
+    if [[ $# -eq 1 ]]; then
+      ui
+    elif [[ $# -eq 3 && $2 == --vm && -n $3 ]]; then
+      ui "$3"
+    else
+      echo 'usage: ccmon ui [--vm LIMA_INSTANCE]' >&2
+      exit 2
+    fi
+    ;;
+  rows) rows ;;
   list) list ;;
   # Internal: the ui's key bindings.
   refresh) refresh "$2" ;;
-  enter) TMUX=${TMUX-} enter "${2-}" ;;
+  enter) TMUX=${TMUX-} enter "${2-}" "${3-}" ;;
   name) shift; TMUX=${TMUX-} name "$@" ;;
   jump) shift; TMUX=${TMUX-} jump "$@" ;;
   *) echo 'usage: ccmon ui | ccmon list | ccmon name [-t TARGET] NAME | ccmon jump TARGET' >&2; exit 2 ;;

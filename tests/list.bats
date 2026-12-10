@@ -57,6 +57,16 @@ transcript() {
   [[ "$(row a)" =~ ^repo-a\ +画面の調整\ +Working\ +[0-9/]+\ [0-9:]+\ +0:0\.0\ +直して ]]
 }
 
+@test "the header lines up with the columns" {
+  local header line
+  session a
+  header=$("$CCMON" list | head -1)
+  line=$(row a)
+  header=${header%%STATUS*}
+  line=${line%%Working*}
+  [ "${#header}" -eq "${#line}" ]
+}
+
 @test "a missing title shows Unknown and session_title fills it" {
   session a
   session b '{"session_title": "titled"}'
@@ -158,4 +168,19 @@ transcript() {
   [ "$(field a .task_name)" = 'by id' ]
   run "$CCMON" name -t nope x
   [ "$status" -eq 1 ]
+}
+
+@test "a session with only a host pane shows it as the target" {
+  session a '{"host_pane": "%12"}'
+  [[ "$(row a)" == *%12* ]]
+}
+
+@test "name inside a claude session finds it without tmux" {
+  cp "$(command -v bash)" "$BATS_TEST_TMPDIR/claude"
+  "$BATS_TEST_TMPDIR/claude" -c '
+    start=$(awk "{sub(/.*\) /, \"\"); print \$20}" /proc/$$/stat)
+    jq -c --argjson p $$ --argjson s "$start" ". + {claude_pid: \$p, claude_start: \$s}" "$1" >"$1.t" && mv "$1.t" "$1"
+    "$2" name "from inside"
+  ' _ "$(session a; echo "$SESSIONS/a.json")" "$CCMON"
+  [ "$(field a .task_name)" = 'from inside' ]
 }
