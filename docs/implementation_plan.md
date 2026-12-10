@@ -1,0 +1,94 @@
+# 実装計画
+
+要件は tmux Agent Monitor の初期設計書に基づく。構成は Bash + jq + tmux + fzf。
+
+## 構成
+
+```text
+bin/ccmon          # list / ui / jump / name
+hooks/ccmon-hook   # stdin の JSON を状態ファイルに反映
+tests/             # bats テスト（fixture JSON を入力にする）
+```
+
+状態は `~/.local/state/agent-monitor/sessions/<session-id>.json` に保存する。テストでは環境変数で保存先を差し替える。
+
+## 状態遷移
+
+状態ファイルには、本体の状態と、権限待ちの一覧を別々に持つ。
+権限待ちは `agent_id`（本体は空文字）とツール名の組で管理する。
+権限待ちが 1 件でもあれば Needs Input、なければ本体の状態を表示する。
+
+| イベント | 本体の状態 | 権限待ち |
+|---|---|---|
+| `SessionStart` | Idle（`source=compact` では変えない） | 全消去（`compact` を除く） |
+| `UserPromptSubmit` | Working | 本体分を消す |
+| `PreToolUse`（本体） | Working | `AskUserQuestion` なら追加 |
+| `PermissionRequest` | 変えない | 追加 |
+| `PostToolUse`、`PostToolUseFailure` | 本体分なら Working | 同じエージェント・ツール名を消す |
+| `Notification`（`elicitation_dialog`） | 変えない | 本体分として追加 |
+| `Notification`（`idle_prompt`） | Waiting | 本体分を消す |
+| `Stop`、`StopFailure` | Waiting | 本体分を消す |
+| `SubagentStop` | 変えない | そのエージェント分を消す |
+| `SessionEnd` | Ended | 全消去 |
+
+`Notification(permission_prompt)` は無視する。直前に必ず `PermissionRequest` が来ており、`agent_id` も付かない。
+
+## 中断と拒否の検出
+
+応答の中断と権限の拒否では、どの Hook も発火しない。
+一覧の更新時に、次の順で補正する。
+
+1. `transcript_path` の末尾の user / assistant エントリが `[Request interrupted by user` で始まり、`last_event_at` より新しければ、本体を Waiting にして本体分の権限待ちを消す。
+2. 応答が出る前の中断はマーカーも残らない。本体が Working で、最後のイベントから数秒たっても pane の画面に `esc to interrupt` がなければ、Idle（状態を特定できない）と表示する。
+
+どちらも公開仕様ではないので、読めない場合は状態を変えない。
+transcript の時刻は小数秒付きで、jq の `fromdateiso8601` に渡す前に小数部を落とす。`last_event_at` は epoch 秒で保存する。
+
+## Task Name と Summary
+
+- Task Name: `ccmon name` で付けた名前、次に `session_title`（`--name` / `/rename`）、どちらもなければ Unknown。
+- Summary: 直近プロンプトの先頭 60 文字程度だけを保存する。システムが自動で送る通知は除く。
+
+## Hook の制約
+
+- stdout に何も出さない（一部の Hook では Claude のコンテキストに混入する）。
+- 失敗しても常に `exit 0`、timeout は短くする。
+- 順序の入れ替わりを避けるため同期実行にする。
+- 書き込みは `flock` と一時ファイル + `mv` で行う。
+
+## 終了検知と削除
+
+- pane か Claude のプロセスがなくなったセッションは Ended にする。PID の再利用に備え、`/proc/<pid>/stat` の起動時刻も保存する。
+- Ended は一覧から隠し、24 時間後にファイルを削除する。
+- `events.jsonl` は MVP では作らない。
+
+## 実装順
+
+| Phase | 内容 | 完了条件 |
+|---|---|---|
+| 0. 検証 | 入力を記録するだけの hook をこのリポジトリに限定して入れる | `TMUX_PANE`、イベントの実際の順序、Claude のプロセスの特定方法を確認できる |
+| 1. 収集 | `ccmon-hook` と状態遷移 | fixture と並行書き込みのテストが通る |
+| 2. 一覧 | `ccmon list`、生存確認、削除 | 複数セッションが正しく表示される |
+| 3. 移動 | `ccmon jump` | 別の session・window・pane へ移動できる |
+| 4. TUI | fzf で ↑↓/j/k、Enter、r、q と自動更新 | 状態変化が数秒で反映され、選択位置が保たれる |
+| 5. 導入 | 全プロジェクトへの hook 登録と README | 初期設計書の受け入れ条件を満たす |
+
+- TUI の自動更新が fzf で実現できない場合は、`read -t` を使う Bash ループに切り替える。
+- 導入は Claude Code plugin 形式を第一候補にする。難しければ `~/.claude/settings.json` をバックアップして `jq` で追記する。どちらも実行前に確認する。
+- tmux のテストは専用サーバー（`tmux -L`）で行う。
+- 既存セッションの検出は MVP に含めない。
+
+## Phase 0 の検証結果（Claude Code 2.1.337、tmux 3.6）
+
+- Hook で `TMUX_PANE` と `session_id` を取得できる。
+- Claude のプロセスは、Hook の親（`sh`）をたどって最初の `claude` で特定できる。
+- 権限確認は `PreToolUse` → `PermissionRequest` → 約 6 秒後に `Notification(permission_prompt)` の順。承認すると `PostToolUse` が来る。
+- 通常の応答では、`Stop` の後に `agent_type` が空の `SubagentStop` が来る。状態には反映しない。
+- `/clear` は `SessionEnd(clear)` の後に、新しい `session_id` の `SessionStart(clear)` が来る。
+- `session_title` は `--name` / `/rename` を使ったときだけ付く。
+- pane のタイトルは作業中も変化しないため、状態の判定には使えない。
+- サブエージェントの `PreToolUse` / `PermissionRequest` / `PostToolUse` には `agent_id` が付く。
+- サブエージェントはバックグラウンドで動くことがあり、権限待ちのまま本体の `Stop` が来る。他のサブエージェントのツール実行も権限待ちの間に続く。
+- 本体の並列ツール呼び出しは、権限確認中は後続が実行されない。
+- 約 0.3 秒で承認した場合、`Notification(permission_prompt)` は来ない。
+- 未検証: サブエージェントの権限確認を拒否した場合に `SubagentStop` が来るか（Phase 1 で確認する）。
