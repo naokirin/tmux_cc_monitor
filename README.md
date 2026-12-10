@@ -59,6 +59,14 @@ bin/ccmon ui
    ln -s "$PWD/bin/ccmon" ~/.local/bin/ccmon
    ```
 
+4. 設定の変化が想定どおりか確認します。
+
+   ```bash
+   diff <(jq -S . ~/.claude/settings.json.before-ccmon) <(jq -S . ~/.claude/settings.json)
+   ```
+
+   差分が `extraKnownMarketplaces.tmux-cc-monitor` と `enabledPlugins["ccmon@tmux-cc-monitor"]` の追加だけなら正常です。それ以外の変化があれば、バックアップから戻してください。
+
 導入で変わるもの:
 
 - `~/.claude/settings.json` に `extraKnownMarketplaces.tmux-cc-monitor` と `enabledPlugins["ccmon@tmux-cc-monitor"]` が追加されます。登録済みの hook は変更されず、ccmon の hook は並んで実行されます。
@@ -82,6 +90,12 @@ tmux の window を 3 つ使います。
 | A | 任意のリポジトリで `claude` |
 | B | 別のリポジトリで `claude` |
 
+手順 5 で権限確認を確実に出すため、A は次のコマンドで起動します。`touch` の実行前だけ、必ず確認するようになります。
+
+```bash
+claude --permission-mode default --settings '{"permissions":{"ask":["Bash(touch:*)"]}}'
+```
+
 monitor の window は次のコマンドでも作れます。
 
 ```bash
@@ -98,14 +112,14 @@ tmux new-window -n agent-monitor 'ccmon ui'
 | 2 | A でプロンプトを送る | A が Working になり、SUMMARY にプロンプトの先頭が出る |
 | 3 | A の応答が終わるのを待つ | Waiting になる |
 | 4 | A で `! ccmon name 確認用` を実行する | TASK が「確認用」になる |
-| 5 | A で権限確認が出る操作を依頼し、確認画面のままにする | Needs Input になる |
+| 5 | A に `Run exactly this bash command: touch tmp/ccmon-check` と送り、確認画面のままにする | Needs Input になる |
 | 6 | 承認する | Working に戻り、応答後に Waiting になる |
 | 7 | A に長い文章を書かせ、途中で Esc を押す | Waiting（出力前に押した場合は Idle）になる |
 | 8 | monitor で B の行を選び、Enter を押す | B の pane に移動する。monitor は動いたまま |
 | 9 | B で `/exit` する | B の行が消える |
 | 10 | A の window を閉じる | A の行が消える |
 
-手順 5 は、`~/.claude/settings.json` の許可ルールで自動承認される操作では確認できません。
+手順 6 で作られる `tmp/ccmon-check` は削除してかまいません。`tmp/` がないリポジトリでは `touch ccmon-check` にしてください。
 
 ### hook の実行元の確認
 
@@ -176,7 +190,7 @@ TASK は `ccmon name` で付けた名前、`claude --name` か `/rename` の名�
 | このリポジトリ | `git pull` などで更新し、Claude Code を起動し直します。作業中の変更も、そのまま次のセッションに反映されます |
 | `~/.claude/plugins/cache/` 配下 | `.claude-plugin/plugin.json` の `version` を上げ、`claude plugin update ccmon@tmux-cc-monitor` を実行して起動し直します |
 
-`ccmon` コマンドはリンクなので、リポジトリの内容がすぐに反映されます。
+`ccmon` コマンドはリンクなので、リポジトリの内容がすぐに反映されます。hook がキャッシュから実行される場合は、hook と `ccmon` の版がずれることがあります。状態ファイルの形式が変わる更新では、必ず `claude plugin update` も実行してください。
 
 ## 削除
 
