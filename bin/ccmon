@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Usage: ccmon list
 #        ccmon name [-t %PANE | -t SESSION_ID] NAME
+#        ccmon jump %PANE | SESSION_ID
 set -u -o pipefail
 umask 077
 shopt -s nullglob
@@ -165,25 +166,50 @@ list() {
   } | column -t -s $'\t'
 }
 
-name() {
-  local ref=${TMUX_PANE-} file id
-  [[ ${1-} == -t ]] && { ref=${2-}; shift 2; }
-  [[ $# -eq 1 && -n $ref ]] || { echo 'usage: ccmon name [-t %PANE | -t SESSION_ID] NAME' >&2; return 2; }
+# Sets $id, $socket and $pane for the live session that REF (pane or session id) names.
+# A pane id only matches sessions on the current tmux server.
+find_session() {
+  local ref=$1 file pid start
   for file in "$DIR"/sessions/*.json; do
-    id=$(jq -r --arg ref "$ref" --arg socket "${TMUX%%,*}" 'select(.base_status != "ended")
+    IFS=$'\x1f' read -r id socket pane pid start < <(jq -r --arg ref "$ref" --arg socket "${TMUX%%,*}" '
+      select(.base_status != "ended")
       | select(.session_id == $ref
           or (.tmux_pane == $ref and ($socket == "" or .tmux_socket == $socket)))
-      | .session_id' "$file")
-    # shellcheck disable=SC2016
-    [[ -n $id ]] && { update "$id" '.task_name = $name' --arg name "$1"; return; }
+      | [.session_id, .tmux_socket // "", .tmux_pane // "", .claude_pid // "", .claude_start // ""]
+      | map(tostring) | join("\u001f")' "$file") || continue
+    # A claude that was killed leaves its session behind until the next list.
+    [[ -n $pid ]] && ! claude_alive "$pid" "$start" && continue
+    return 0
   done
   echo "ccmon: no session for $ref" >&2
   return 1
+}
+
+jump() {
+  local id socket pane target
+  [[ $# -eq 1 ]] || { echo 'usage: ccmon jump %PANE | SESSION_ID' >&2; return 2; }
+  [[ -n $TMUX ]] || { echo 'ccmon: jump needs to run inside tmux' >&2; return 1; }
+  find_session "$1" || return
+  [[ -n $socket && -n $pane ]] || { echo "ccmon: $1 was not started in tmux" >&2; return 1; }
+  [[ $socket == "${TMUX%%,*}" ]] || { echo "ccmon: $1 is on another tmux server: $socket" >&2; return 1; }
+  find_pane "$socket" "$pane" || { echo "ccmon: pane $pane is gone" >&2; return 1; }
+  # -Z leaves a zoomed window zoomed.
+  tmux switch-client -Z -t "$pane"
+}
+
+name() {
+  local ref=${TMUX_PANE-} id socket pane
+  [[ ${1-} == -t ]] && { ref=${2-}; shift 2; }
+  [[ $# -eq 1 && -n $ref ]] || { echo 'usage: ccmon name [-t %PANE | -t SESSION_ID] NAME' >&2; return 2; }
+  find_session "$ref" || return
+  # shellcheck disable=SC2016
+  update "$id" '.task_name = $name' --arg name "$1"
 }
 
 mkdir -p "$DIR/sessions" "$DIR/locks" || exit
 case ${1-} in
   list) list ;;
   name) shift; TMUX=${TMUX-} name "$@" ;;
-  *) echo 'usage: ccmon list | ccmon name [-t TARGET] NAME' >&2; exit 2 ;;
+  jump) shift; TMUX=${TMUX-} jump "$@" ;;
+  *) echo 'usage: ccmon list | ccmon name [-t TARGET] NAME | ccmon jump TARGET' >&2; exit 2 ;;
 esac

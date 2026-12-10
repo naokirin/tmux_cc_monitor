@@ -137,6 +137,17 @@ transcript() {
   [[ "$(row a)" == *Idle* ]]
 }
 
+@test "a pane id names the session whose claude is still running" {
+  pane x
+  true &
+  wait $!
+  session a "$(in_pane | jq -c --argjson p $! '. + {claude_pid: $p, claude_start: 1}')"
+  session b "$(in_pane)"
+  "$CCMON" name -t "$PANE" 'the live one'
+  [ "$(field b .task_name)" = 'the live one' ]
+  [ "$(field a .task_name)" = null ]
+}
+
 @test "name sets the task by pane or session id" {
   pane x
   session a "$(in_pane)"
