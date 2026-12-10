@@ -102,8 +102,8 @@ main() {
     meta=$(jq -nc \
       --arg repository "$([[ -n $cwd ]] && repository_name "$cwd")" \
       --arg pane "${TMUX_PANE-}" --arg socket "${TMUX%%,*}" \
-      --arg pid "$claude_pid" --arg start "$claude_start" \
-      '{repository: $repository, tmux_pane: $pane, tmux_socket: $socket,
+      --arg pid "$claude_pid" --arg start "$claude_start" --arg hook "${BASH_SOURCE[0]}" \
+      '{repository: $repository, tmux_pane: $pane, tmux_socket: $socket, hook_path: $hook,
         claude_pid: ($pid | tonumber?), claude_start: ($start | tonumber?)}
        | with_entries(select(.value != "" and .value != null))')
   fi
