@@ -103,6 +103,13 @@ sub() { printf '{"agent_id":"%s","tool_name":"%s"}' "$1" "$2"; }
   [ "$(field .task_name)" = mine ]
 }
 
+@test "a session a probe ended comes back on its next event" {
+  send UserPromptSubmit
+  jq -c '.base_status = "ended" | .ended_by = "probe"' "$STATE" >"$STATE.t" && mv "$STATE.t" "$STATE"
+  send PermissionRequest '{"tool_name":"Bash"}'
+  [ "$(field '[.status, .ended_by // "none"] | join(" ")')" = "needs_input none" ]
+}
+
 @test "ExitPlanMode needs input from PreToolUse" {
   send PreToolUse '{"tool_name":"ExitPlanMode"}'; [ "$(field .status)" = needs_input ]
 }

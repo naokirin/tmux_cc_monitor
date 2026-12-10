@@ -39,7 +39,9 @@ tests/             # bats テスト（fixture JSON を入力にする）
 一覧の更新時に、次の順で補正する。
 
 1. `transcript_path` の末尾の user / assistant エントリが `[Request interrupted by user` で始まり、`last_event_at` より新しければ、本体を Waiting にして本体分の権限待ちを消す。
-2. 応答が出る前の中断はマーカーも残らない。本体が Working で、最後のイベントから数秒たっても pane の画面に `esc to interrupt` がなければ、Idle（状態を特定できない）と表示する。
+2. 応答が出る前の中断はマーカーも残らない。本体が Working で最後のイベントから 5 秒以上たち、pane の画面に `esc to interrupt` がなく、1.2 秒の間をおいても画面が変化しなければ Idle にする。
+   入力欄に文字があると `esc to interrupt` は消えるため、文言だけでは判定しない。作業中の画面は経過秒の表示が変化し続ける。入力欄の直上の行は、待機中も通知が切り替わるので比較から除く。
+   未検証: これまでの確認は detach した tmux で行った。フォーカスのない pane でも経過秒が動き続けるかは Phase 4 で確認する。
 
 どちらも公開仕様ではないので、読めない場合は状態を変えない。
 transcript の時刻は小数秒付きで、jq の `fromdateiso8601` に渡す前に小数部を落とす。`last_event_at` は小数付きの epoch 秒で保存する。
@@ -58,6 +60,7 @@ transcript の時刻は小数秒付きで、jq の `fromdateiso8601` に渡す�
 
 ## 終了検知と削除
 
+- この生存確認で Ended にしたセッションは、本体のイベントが届けば復帰する。
 - pane か Claude のプロセスがなくなったセッションは Ended にする。PID の再利用に備え、`/proc/<pid>/stat` の起動時刻も保存する。
 - Ended は一覧から隠し、24 時間後にファイルを削除する。
 - `events.jsonl` は MVP では作らない。

@@ -1,0 +1,149 @@
+#!/usr/bin/env bats
+
+setup() {
+  export AGENT_MONITOR_STATE_DIR=$BATS_TEST_TMPDIR/state
+  unset TMUX TMUX_PANE
+  CCMON=$BATS_TEST_DIRNAME/../bin/ccmon
+  SOCK=$BATS_TEST_TMPDIR/sock
+  SESSIONS=$AGENT_MONITOR_STATE_DIR/sessions
+  mkdir -p "$SESSIONS" "$AGENT_MONITOR_STATE_DIR/locks"
+  NOW=$(date +%s)
+}
+
+teardown() {
+  tmux -S "$SOCK" kill-server 2>/dev/null || true
+}
+
+# pane SCREEN_TEXT: starts a tmux pane showing the text and sets $PANE
+pane() {
+  tmux -S "$SOCK" -f /dev/null new-session -d -x 120 -y 20 "printf '%s\n' '$1'; exec sleep 60"
+  PANE=$(tmux -S "$SOCK" list-panes -a -F '#{pane_id}' | tail -1)
+  until tmux -S "$SOCK" capture-pane -p -t "$PANE" | grep -qF "$1"; do sleep 0.05; done
+}
+
+# busy_pane: like pane, but the screen keeps changing, as a working Claude's does
+busy_pane() {
+  tmux -S "$SOCK" -f /dev/null new-session -d -x 120 -y 20 'while :; do date +%N; sleep 0.1; done'
+  PANE=$(tmux -S "$SOCK" list-panes -a -F '#{pane_id}' | tail -1)
+}
+
+# session ID [JSON fields to merge]
+session() {
+  local extra=${2-}
+  [[ -n $extra ]] || extra='{}'
+  jq -nc --arg id "$1" --argjson now "$NOW" --argjson x "$extra" '{
+    session_id: $id, base_status: "working", status: "working", pending: [],
+    started_at: $now, last_event_at: ($now - 60), repository: "repo-\($id)"} + $x' >"$SESSIONS/$1.json"
+}
+
+in_pane() { jq -nc --arg s "$SOCK" --arg p "$PANE" '{tmux_socket: $s, tmux_pane: $p}'; }
+
+row() { "$CCMON" list | grep "repo-$1"; }
+
+field() { jq -r "$2" "$SESSIONS/$1.json"; }
+
+transcript() {
+  local at
+  at=$(date -u -d "@$1" +%Y-%m-%dT%H:%M:%S.500Z)
+  jq -nc --arg t "$at" '{type: "user", timestamp: $t,
+    message: {content: [{type: "text", text: "[Request interrupted by user]"}]}},
+    {type: "data-flow-records"}' >"$BATS_TEST_TMPDIR/t.jsonl"
+  echo "$BATS_TEST_TMPDIR/t.jsonl"
+}
+
+@test "lists repository, task, status, target and summary" {
+  pane 'esc to interrupt'
+  session a "$(in_pane | jq -c '. + {task_name: "画面の調整", summary: "直して"}')"
+  [[ "$(row a)" =~ ^repo-a\ +画面の調整\ +Working\ +[0-9/]+\ [0-9:]+\ +0:0\.0\ +直して ]]
+}
+
+@test "a missing title shows Unknown and session_title fills it" {
+  session a
+  session b '{"session_title": "titled"}'
+  [[ "$(row a)" == *Unknown* ]]
+  [[ "$(row b)" == *titled* ]]
+}
+
+@test "a session whose pane is gone is ended and hidden" {
+  pane x
+  session a "$(PANE=%99 in_pane)"
+  run row a
+  [ "$status" -ne 0 ]
+  [ "$(field a .status)" = ended ]
+}
+
+@test "a session whose claude process is gone, or whose PID was reused, is ended" {
+  local start
+  start=$(awk '{sub(/.*\) /, ""); print $20}' "/proc/$$/stat")
+  session live "{\"claude_pid\": $$, \"claude_start\": $start}"
+  session reused "{\"claude_pid\": $$, \"claude_start\": 1}"
+  true &
+  wait $!
+  session gone "{\"claude_pid\": $!, \"claude_start\": 1}"
+  row live
+  run row reused
+  [ "$status" -ne 0 ]
+  run row gone
+  [ "$status" -ne 0 ]
+}
+
+@test "ended sessions are deleted after a day" {
+  session old "{\"base_status\": \"ended\", \"ended_at\": $((NOW - 90000))}"
+  session new "{\"base_status\": \"ended\", \"ended_at\": $NOW}"
+  "$CCMON" list
+  [ ! -e "$SESSIONS/old.json" ]
+  [ -e "$SESSIONS/new.json" ]
+}
+
+@test "an interrupt marker newer than the last event means waiting, keeping subagent permissions" {
+  session a "$(jq -nc --arg t "$(transcript "$NOW")" '{transcript_path: $t}')"
+  session b "$(jq -nc --arg t "$(transcript "$NOW")" '{transcript_path: $t, status: "needs_input",
+    pending: [{agent: "", tool: "Bash"}, {agent: "x", tool: "Bash"}]}')"
+  [[ "$(row a)" == *Waiting* ]]
+  [[ "$(row b)" == *"Needs Input"* ]]
+  [ "$(field b '[.base_status, .pending[].agent] | join(" ")')" = "waiting x" ]
+}
+
+@test "an interrupt marker older than the last event is ignored" {
+  session a "$(jq -nc --arg t "$(transcript $((NOW - 3600)))" '{transcript_path: $t}')"
+  [[ "$(row a)" == *Working* ]]
+}
+
+@test "a still screen without the footer turns Working into Idle, after a grace period" {
+  pane 'prompt'
+  session a "$(in_pane)"
+  session b "$(in_pane | jq -c --argjson n "$NOW" '. + {last_event_at: $n}')"
+  [[ "$(row a)" == *Idle* ]]
+  [[ "$(row b)" == *Working* ]]
+  [ "$(field a .status)" = idle ]
+  [ "$(field b .status)" = working ]
+}
+
+@test "a changing screen or the footer keeps Working" {
+  busy_pane
+  session a "$(in_pane)"
+  pane 'esc to interrupt'
+  session b "$(in_pane)"
+  [[ "$(row a)" == *Working* ]]
+  [[ "$(row b)" == *Working* ]]
+}
+
+@test "a notice changing above the input box does not count as activity" {
+  tmux -S "$SOCK" -f /dev/null new-session -d -x 120 -y 20 \
+    'while :; do printf "\033[H  notice %s\n──────────────\n> " "$(date +%N)"; sleep 0.1; done'
+  PANE=$(tmux -S "$SOCK" list-panes -a -F '#{pane_id}')
+  until tmux -S "$SOCK" capture-pane -p -t "$PANE" | grep -q notice; do sleep 0.05; done
+  session a "$(in_pane)"
+  [[ "$(row a)" == *Idle* ]]
+}
+
+@test "name sets the task by pane or session id" {
+  pane x
+  session a "$(in_pane)"
+  TMUX="$SOCK,1,0" TMUX_PANE=$PANE "$CCMON" name 'by pane'
+  [ "$(field a .task_name)" = 'by pane' ]
+  "$CCMON" name -t a 'by id'
+  [ "$(field a .task_name)" = 'by id' ]
+  run "$CCMON" name -t nope x
+  [ "$status" -eq 1 ]
+}

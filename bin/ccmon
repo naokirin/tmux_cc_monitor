@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+# Usage: ccmon list
+#        ccmon name [-t %PANE | -t SESSION_ID] NAME
+set -u -o pipefail
+umask 077
+shopt -s nullglob
+
+DIR=${AGENT_MONITOR_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/agent-monitor}
+KEEP_ENDED=86400
+# The screen can lag behind the hook that reported the prompt.
+SCREEN_GRACE=5
+# Long enough for the elapsed-seconds counter of a working Claude to change.
+SCREEN_INTERVAL=1.2
+
+SET_STATUS='.status = (if .base_status != "ended" and (.pending | length) > 0 then "needs_input" else .base_status end)'
+# shellcheck disable=SC2016
+# The guard drops the change when a hook has recorded a newer event meanwhile.
+END='if .last_event_at == $seen then .base_status = "ended" | .ended_by = "probe" | .pending = [] | .ended_at = now else . end'
+# shellcheck disable=SC2016
+IDLE='if .last_event_at == $seen then .base_status = "idle" else . end'
+# shellcheck disable=SC2016
+INTERRUPT='if .last_event_at == $seen then .base_status = "waiting" | .pending |= map(select(.agent != "")) else . end'
+
+FIELDS='
+def one_line: gsub("[[:space:][:cntrl:]]+"; " ");
+[ .session_id, .base_status, .status, (.last_event_at | tostring),
+  (.ended_at // .last_event_at | floor), (.started_at | floor),
+  (.claude_pid // ""), (.claude_start // ""),
+  (.tmux_socket // ""), (.tmux_pane // ""), (.transcript_path // ""),
+  (.repository // "Unknown" | one_line),
+  (.task_name // .session_title // "Unknown" | one_line),
+  (.summary // "" | one_line)
+] | map(tostring) | join("\u001f")'
+
+# Prints the epoch time of the interrupt marker if it ends the transcript.
+INTERRUPTED='
+[inputs | fromjson? | select(.type == "user" or .type == "assistant")] | last
+| select(.type == "user")
+| select(.message.content | if type == "array" then .[0].text? // "" else . end
+         | startswith("[Request interrupted by user"))
+| .timestamp
+| (sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) + (capture("(?<f>\\.[0-9]+)Z$").f // "0" | tonumber)'
+
+declare -A PANES
+
+screen() { tmux -S "$1" capture-pane -p -t "$2"; }
+
+# Claude rotates notices on the line above its input box, even while idle.
+without_notices() {
+  awk 'NR > 1 && !/^──────────/ { print prev } { prev = $0 } END { print prev }' <<<"$1"
+}
+
+row() {
+  printf '%s\x1f' "${@:1:$#-1}"
+  printf '%s\n' "${!#}"
+}
+
+# update ID FILTER [jq args...]
+update() {
+  local file=$DIR/sessions/$1.json filter=$2 tmp
+  shift 2
+  (
+    flock -w 2 9 || exit
+    tmp=$(mktemp "$file.XXXXXX") || exit
+    { jq -c "$@" "$filter | $SET_STATUS" "$file" >"$tmp" && mv -f "$tmp" "$file"; } || rm -f "$tmp"
+  ) 9>"$DIR/locks/$1.lock"
+}
+
+# Sets $target to session:window.pane, or fails if the pane is gone.
+find_pane() {
+  local socket=$1 pane=$2 id name
+  [[ -v PANES[$socket] ]] || PANES[$socket]=$(tmux -S "$socket" list-panes -a \
+    -F '#{pane_id} #{session_name}:#{window_index}.#{pane_index}' 2>/dev/null)
+  while read -r id name; do
+    [[ $id == "$pane" ]] && { target=$name; return; }
+  done <<<"${PANES[$socket]}"
+  return 1
+}
+
+claude_alive() {
+  local stat fields
+  { stat=$(<"/proc/$1/stat"); } 2>/dev/null || return
+  read -ra fields <<<"${stat##*) }"
+  [[ ${fields[19]} == "$2" ]]
+}
+
+collect() {
+  local file now id base status seen ended started pid start socket pane transcript repo task summary
+  local target alive marker text i
+  local -a suspects=() before=()
+  now=${EPOCHSECONDS}
+  for file in "$DIR"/sessions/*.json; do
+    IFS=$'\x1f' read -r id base status seen ended started pid start socket pane transcript repo task summary \
+      < <(jq -r "$FIELDS" "$file" 2>/dev/null) || continue
+
+    if [[ $base == ended ]]; then
+      ((now - ended > KEEP_ENDED)) && rm -f "$file" "$DIR/locks/$id.lock"
+      continue
+    fi
+
+    alive=1 target=-
+    [[ -n $pid ]] && ! claude_alive "$pid" "$start" && alive=
+    [[ -n $socket && -n $pane ]] && ! find_pane "$socket" "$pane" && alive=
+    # With neither to probe, only age can tell.
+    [[ -z $pid && -z $pane ]] && ((now - ended > KEEP_ENDED)) && alive=
+    if [[ -z $alive ]]; then
+      update "$id" "$END" --argjson seen "$seen"
+      continue
+    fi
+
+    if [[ $status != "$base" || $base == working ]] && [[ -r $transcript ]]; then
+      marker=$(tail -n 50 "$transcript" | jq -Rnr "$INTERRUPTED" 2>/dev/null)
+      if [[ -n $marker ]] && jq -en "$marker > $seen" >/dev/null; then
+        update "$id" "$INTERRUPT" --argjson seen "$seen"
+        IFS=$'\x1f' read -r id base status _ < <(jq -r "$FIELDS" "$file")
+      fi
+    fi
+
+    # An interrupt before the first output leaves no trace but the screen. The
+    # footer alone cannot tell: Claude hides it while the input box has text.
+    if [[ $status == working && $target != - ]] && ((now - ${seen%.*} > SCREEN_GRACE)); then
+      text=$(screen "$socket" "$pane")
+      if [[ $text != *'esc to interrupt'* ]]; then
+        before+=("$text")
+        suspects+=("$(row "$id" "$seen" "$started" "$pane" "$socket" "$repo" "$task" "$target" "$summary")")
+        continue
+      fi
+    fi
+
+    row "$started" "$id" "$pane" "$socket" "$repo" "$task" "$status" "$target" "$summary"
+  done
+
+  ((${#suspects[@]})) && sleep "$SCREEN_INTERVAL"
+  for i in "${!suspects[@]}"; do
+    IFS=$'\x1f' read -r id seen started pane socket repo task target summary <<<"${suspects[i]}"
+    status=working
+    if [[ $(without_notices "$(screen "$socket" "$pane")") == "$(without_notices "${before[i]}")" ]]; then
+      status=idle
+      update "$id" "$IDLE" --argjson seen "$seen"
+    fi
+    row "$started" "$id" "$pane" "$socket" "$repo" "$task" "$status" "$target" "$summary"
+  done
+  find "$DIR/locks" -name '*.lock' -mmin +1440 2>/dev/null | while read -r file; do
+    id=${file##*/}
+    [[ -e $DIR/sessions/${id%.lock}.json ]] || rm -f "$file"
+  done
+}
+
+list() {
+  local started id pane socket repo task status target summary label
+  {
+    printf '%s\t' REPOSITORY TASK STATUS STARTED TARGET
+    printf '%s\n' SUMMARY
+    while IFS=$'\x1f' read -r started id pane socket repo task status target summary; do
+      case $status in
+        working) label=Working ;;
+        waiting) label=Waiting ;;
+        needs_input) label='Needs Input' ;;
+        *) label=Idle ;;
+      esac
+      printf '%s\t' "$repo" "$task" "$label"
+      printf '%(%m/%d %H:%M)T\t' "$started"
+      printf '%s\t%s\n' "$target" "$summary"
+    done < <(collect | sort -n)
+  } | column -t -s $'\t'
+}
+
+name() {
+  local ref=${TMUX_PANE-} file id
+  [[ ${1-} == -t ]] && { ref=${2-}; shift 2; }
+  [[ $# -eq 1 && -n $ref ]] || { echo 'usage: ccmon name [-t %PANE | -t SESSION_ID] NAME' >&2; return 2; }
+  for file in "$DIR"/sessions/*.json; do
+    id=$(jq -r --arg ref "$ref" --arg socket "${TMUX%%,*}" 'select(.base_status != "ended")
+      | select(.session_id == $ref
+          or (.tmux_pane == $ref and ($socket == "" or .tmux_socket == $socket)))
+      | .session_id' "$file")
+    # shellcheck disable=SC2016
+    [[ -n $id ]] && { update "$id" '.task_name = $name' --arg name "$1"; return; }
+  done
+  echo "ccmon: no session for $ref" >&2
+  return 1
+}
+
+mkdir -p "$DIR/sessions" "$DIR/locks" || exit
+case ${1-} in
+  list) list ;;
+  name) shift; TMUX=${TMUX-} name "$@" ;;
+  *) echo 'usage: ccmon list | ccmon name [-t TARGET] NAME' >&2; exit 2 ;;
+esac

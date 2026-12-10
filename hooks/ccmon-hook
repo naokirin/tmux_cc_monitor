@@ -15,13 +15,16 @@ def one_line: gsub("[[:space:][:cntrl:]]+"; " ") | sub("^ "; "") | sub(" $"; "")
 | ($in.tool_name // "") as $tool
 | (if $event == "SessionStart" then true
    elif $old == null then $event != "SessionEnd" and $event != "SubagentStop" and $agent == ""
+   # A probe can be wrong about a session that is still sending events.
    else $old.base_status != "ended" or $event == "UserPromptSubmit"
+        or ($old.ended_by == "probe" and $agent == "" and $event != "SubagentStop")
    end) as $relevant
 | select($relevant)
 | ($old // {
     session_id: $in.session_id, base_status: "idle", pending: [],
     started_at: $now, last_event_at: $now
   })
+| if .ended_by == "probe" then .base_status = "working" else . end
 | def wait_for($t): .pending = (.pending + [{agent: $agent, tool: $t}] | unique);
   def clear_main: .pending |= map(select(.agent != ""));
 
@@ -47,6 +50,7 @@ def one_line: gsub("[[:space:][:cntrl:]]+"; " ") | sub("^ "; "") | sub(" $"; "")
   else .
   end
 | if $agent == "" then .last_event_at = $now else . end
+| if .base_status != "ended" then del(.ended_at, .ended_by) else . end
 | .status = (if .base_status != "ended" and (.pending | length) > 0 then "needs_input" else .base_status end)
 | .cwd = ($in.cwd // .cwd)
 | .transcript_path = ($in.transcript_path // .transcript_path)
