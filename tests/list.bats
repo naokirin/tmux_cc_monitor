@@ -100,7 +100,8 @@ transcript() {
   session b "$(jq -nc --arg t "$(transcript "$NOW")" '{transcript_path: $t, status: "needs_input",
     pending: [{agent: "", tool: "Bash"}, {agent: "x", tool: "Bash"}]}')"
   [[ "$(row a)" == *Waiting* ]]
-  [[ "$(row b)" == *"Needs Input"* ]]
+  [[ "$(row b)" == *"*Needs Input"* ]]
+  [[ "$(row b)" != *$'\e'* ]]
   [ "$(field b '[.base_status, .pending[].agent] | join(" ")')" = "waiting x" ]
 }
 

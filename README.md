@@ -5,7 +5,7 @@ tmux で並行して動かしている Claude Code セッションを一覧表�
 ```text
   REPOSITORY       TASK          STATUS       STARTED      TARGET  SUMMARY
 > game-project     UI layout     Working      12/10 10:20  work:0.0  レイアウトを調整して
-  game-project     Unknown       Needs Input  12/10 10:35  work:1.0  Steam API を調べて
+  game-project     Unknown       *Needs Input 12/10 10:35  work:1.0  Steam API を調べて
   another-project  code-review   Waiting      12/10 11:00  work:2.1  この差分をレビューして
   j/k: select  enter: jump  r: refresh  q: quit
 ```
@@ -112,7 +112,7 @@ tmux new-window -n agent-monitor 'ccmon ui'
 | 2 | A でプロンプトを送る | A が Working になり、SUMMARY にプロンプトの先頭が出る |
 | 3 | A の応答が終わるのを待つ | Waiting になる |
 | 4 | A で `! ccmon name 確認用` を実行する | TASK が「確認用」になる |
-| 5 | A に `Run exactly this bash command: touch tmp/ccmon-check` と送り、確認画面のままにする | Needs Input になる |
+| 5 | A に `Run exactly this bash command: touch tmp/ccmon-check` と送り、確認画面のままにする | `*Needs Input` になる |
 | 6 | 承認する | Working に戻り、応答後に Waiting になる |
 | 7 | A に長い文章を書かせ、途中で Esc を押す | Waiting（出力前に押した場合は Idle）になる |
 | 8 | monitor で B の行を選び、Enter を押す | B の pane に移動する。monitor は動いたまま |
@@ -164,7 +164,7 @@ TASK は `ccmon name` で付けた名前、`claude --name` か `/rename` の名�
 | STATUS | 意味 |
 |---|---|
 | Working | 作業中 |
-| Needs Input | 権限確認、質問、プラン承認などを待っている |
+| *Needs Input | 権限確認、質問、プラン承認などを待っている。黄色の太字で表示します（環境変数 `NO_COLOR` で色を消せます） |
 | Waiting | 応答が終わり、次の指示を待っている |
 | Idle | 起動しただけ、または状態を特定できない |
 

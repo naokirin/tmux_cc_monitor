@@ -52,6 +52,14 @@ key() { t send-keys -t "$UI" "$1"; }
   [[ "$(selected)" =~ ^\>\ repo-a\ +Unknown\ +Waiting ]]
 }
 
+@test "a session waiting on the user is starred and colored" {
+  jq -c '.status = "needs_input" | .base_status = "waiting" | .pending = [{agent: "", tool: "Bash"}]' \
+    "$SESSIONS/a.json" >"$SESSIONS/a.t" && mv "$SESSIONS/a.t" "$SESSIONS/a.json"
+  key r
+  wait_screen '\*Needs Input'
+  t capture-pane -e -p -t "$UI" | grep 'Needs Input' | grep -q '33[;m]'
+}
+
 @test "j, k and the arrows move the selection" {
   session b 200
   key r

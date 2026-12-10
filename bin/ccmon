@@ -158,7 +158,7 @@ table() {
     case $status in
       working) label=Working ;;
       waiting) label=Waiting ;;
-      needs_input) label='Needs Input' ;;
+      needs_input) label='*Needs Input' ;;
       *) label=Idle ;;
     esac
     printf '%s\t' "$id" "$repo" "$task" "$label"
@@ -167,13 +167,29 @@ table() {
   done < <(collect | sort -n)
 }
 
-list() { table | cut -f2- | column -t -s $'\t'; }
+# Colors the sessions that wait on the user. Runs after column, which would count the
+# escape codes as width.
+highlight() {
+  if [[ -n ${NO_COLOR-} ]]; then
+    cat
+  else
+    sed $'s/\\*Needs Input/\e[1;33m&\e[0m/'
+  fi
+}
+
+list() {
+  if [[ -t 1 ]]; then
+    table | cut -f2- | column -t -s $'\t' | highlight
+  else
+    table | cut -f2- | column -t -s $'\t'
+  fi
+}
 
 # "id<TAB>aligned columns", for fzf to show the columns and act on the id.
 rows() {
   local t
   t=$(table)
-  paste <(cut -f1 <<<"$t") <(cut -f2- <<<"$t" | column -t -s $'\t')
+  paste <(cut -f1 <<<"$t") <(cut -f2- <<<"$t" | column -t -s $'\t' | highlight)
 }
 
 # The slow part stays out of fzf's reload, which blocks the cursor while --track
@@ -202,7 +218,7 @@ ui() {
   refresh_cmd="$self refresh $(printf '%q' "$tmp/rows")"
   # The user's fzf defaults could rebind keys or turn the query input back on.
   unset FZF_DEFAULT_OPTS FZF_DEFAULT_OPTS_FILE
-  rows | fzf --with-shell 'bash -c' --no-input --no-sort --layout=reverse --pointer='>' \
+  rows | fzf --with-shell 'bash -c' --ansi --no-input --no-sort --layout=reverse --pointer='>' \
     --delimiter=$'\t' --with-nth=2 --id-nth=1 --track --header-lines=1 \
     --footer="$HELP" \
     --bind 'j:down,k:up,q:abort' \
