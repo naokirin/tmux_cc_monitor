@@ -22,7 +22,7 @@ tests/             # bats テスト（fixture JSON を入力にする）
 |---|---|---|
 | `SessionStart` | Idle（`source=compact` では変えない） | 全消去（`compact` を除く） |
 | `UserPromptSubmit` | Working | 本体分を消す |
-| `PreToolUse`（本体） | Working | `AskUserQuestion` なら追加 |
+| `PreToolUse`（本体） | Working | `AskUserQuestion` / `ExitPlanMode` なら追加 |
 | `PermissionRequest` | 変えない | 追加 |
 | `PostToolUse`、`PostToolUseFailure` | 本体分なら Working | 同じエージェント・ツール名を消す |
 | `Notification`（`elicitation_dialog`） | 変えない | 本体分として追加 |
@@ -42,7 +42,7 @@ tests/             # bats テスト（fixture JSON を入力にする）
 2. 応答が出る前の中断はマーカーも残らない。本体が Working で、最後のイベントから数秒たっても pane の画面に `esc to interrupt` がなければ、Idle（状態を特定できない）と表示する。
 
 どちらも公開仕様ではないので、読めない場合は状態を変えない。
-transcript の時刻は小数秒付きで、jq の `fromdateiso8601` に渡す前に小数部を落とす。`last_event_at` は epoch 秒で保存する。
+transcript の時刻は小数秒付きで、jq の `fromdateiso8601` に渡す前に小数部を落とす。`last_event_at` は小数付きの epoch 秒で保存する。
 
 ## Task Name と Summary
 
@@ -91,4 +91,5 @@ transcript の時刻は小数秒付きで、jq の `fromdateiso8601` に渡す�
 - サブエージェントはバックグラウンドで動くことがあり、権限待ちのまま本体の `Stop` が来る。他のサブエージェントのツール実行も権限待ちの間に続く。
 - 本体の並列ツール呼び出しは、権限確認中は後続が実行されない。
 - 約 0.3 秒で承認した場合、`Notification(permission_prompt)` は来ない。
-- 未検証: サブエージェントの権限確認を拒否した場合に `SubagentStop` が来るか（Phase 1 で確認する）。
+- サブエージェントの権限確認を拒否すると、そのエージェントの `SubagentStop` が来て権限待ちが解除される。
+- バックグラウンドタスクの通知は、`<task-notification>` で始まる `UserPromptSubmit` として届く。

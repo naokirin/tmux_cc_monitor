@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Silent and always exit 0: hook stdout can reach the model's context, and a failing
+# hook must not disturb the session.
+exec >/dev/null 2>&1
+umask 077
+
+# shellcheck disable=SC2016
+TRANSITION='
+def one_line: gsub("[[:space:][:cntrl:]]+"; " ") | sub("^ "; "") | sub(" $"; "");
+
+. as $in
+| now as $now
+| ($in.hook_event_name // "") as $event
+| ($in.agent_id // "") as $agent
+| ($in.tool_name // "") as $tool
+| (if $event == "SessionStart" then true
+   elif $old == null then $event != "SessionEnd" and $event != "SubagentStop" and $agent == ""
+   else $old.base_status != "ended" or $event == "UserPromptSubmit"
+   end) as $relevant
+| select($relevant)
+| ($old // {
+    session_id: $in.session_id, base_status: "idle", pending: [],
+    started_at: $now, last_event_at: $now
+  })
+| def wait_for($t): .pending = (.pending + [{agent: $agent, tool: $t}] | unique);
+  def clear_main: .pending |= map(select(.agent != ""));
+
+  if $event == "SessionStart" then
+    if $in.source == "compact" then . else .base_status = "idle" | .pending = [] end
+  elif $event == "UserPromptSubmit" then
+    .base_status = "working" | clear_main
+    | ($in.prompt // "" | one_line) as $p
+    # Background task reports arrive as prompts wrapped in tags.
+    | if $p == "" or ($p | startswith("<")) then . else .summary = $p[0:60] end
+  elif $event == "PreToolUse" and $agent == "" then
+    .base_status = "working"
+    | if $tool == "AskUserQuestion" or $tool == "ExitPlanMode" then wait_for($tool) else . end
+  elif $event == "PermissionRequest" then wait_for($tool)
+  elif $event == "PostToolUse" or $event == "PostToolUseFailure" then
+    .pending |= map(select(.agent != $agent or (.tool != $tool and .tool != "elicitation")))
+    | if $agent == "" then .base_status = "working" else . end
+  elif $event == "Notification" and $in.notification_type == "elicitation_dialog" then wait_for("elicitation")
+  elif $event == "Notification" and $in.notification_type == "idle_prompt" then .base_status = "waiting" | clear_main
+  elif ($event == "Stop" or $event == "StopFailure") and $agent == "" then .base_status = "waiting" | clear_main
+  elif $event == "SubagentStop" and $agent != "" then .pending |= map(select(.agent != $agent))
+  elif $event == "SessionEnd" then .base_status = "ended" | .pending = []
+  else .
+  end
+| if $agent == "" then .last_event_at = $now else . end
+| .status = (if .base_status != "ended" and (.pending | length) > 0 then "needs_input" else .base_status end)
+| .cwd = ($in.cwd // .cwd)
+| .transcript_path = ($in.transcript_path // .transcript_path)
+| .session_title = ($in.session_title // .session_title)
+# A resume outside tmux must not keep the previous pane.
+| if $event == "SessionStart" then del(.tmux_pane, .tmux_socket) else . end
+| . + $meta
+'
+
+# Sets $claude_pid and $claude_start. The start time guards against PID reuse.
+find_claude() {
+  local pid=$PPID stat fields
+  claude_pid='' claude_start=''
+  while [[ $pid -gt 1 && -r /proc/$pid/stat ]]; do
+    stat=$(<"/proc/$pid/stat")
+    read -ra fields <<<"${stat##*) }"
+    if [[ $(<"/proc/$pid/comm") == claude ]]; then
+      claude_pid=$pid claude_start=${fields[19]}
+      return
+    fi
+    pid=${fields[1]}
+  done
+}
+
+# Worktrees report the name of the main repository.
+repository_name() {
+  local common
+  common=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir) || { basename -- "$1"; return; }
+  [[ $common == */.git ]] && common=${common%/.git}
+  basename -- "$common"
+}
+
+main() {
+  local input id event cwd dir state old=null meta='{}' new tmp
+  input=$(cat)
+  { read -r id; read -r event; read -r cwd; } < <(jq -r '.session_id // "", .hook_event_name // "", .cwd // ""' <<<"$input")
+  [[ $id =~ ^[A-Za-z0-9_-]+$ ]] || return
+
+  dir=${AGENT_MONITOR_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/agent-monitor}
+  mkdir -p "$dir/sessions" "$dir/locks" || return
+  state=$dir/sessions/$id.json
+  exec 9>"$dir/locks/$id.lock"
+  flock -w 2 9 || return
+
+  [[ -s $state ]] && old=$(jq -c . "$state") || old=null
+
+  if [[ $old == null || $event == SessionStart ]]; then
+    find_claude
+    meta=$(jq -nc \
+      --arg repository "$([[ -n $cwd ]] && repository_name "$cwd")" \
+      --arg pane "${TMUX_PANE-}" --arg socket "${TMUX%%,*}" \
+      --arg pid "$claude_pid" --arg start "$claude_start" \
+      '{repository: $repository, tmux_pane: $pane, tmux_socket: $socket,
+        claude_pid: ($pid | tonumber?), claude_start: ($start | tonumber?)}
+       | with_entries(select(.value != "" and .value != null))')
+  fi
+
+  new=$(jq -c --argjson old "$old" --argjson meta "$meta" "$TRANSITION" <<<"$input")
+  [[ -n $new ]] || return
+  tmp=$(mktemp "$state.XXXXXX") || return
+  { printf '%s\n' "$new" >"$tmp" && mv -f "$tmp" "$state"; } || rm -f "$tmp"
+}
+
+main
+exit 0
