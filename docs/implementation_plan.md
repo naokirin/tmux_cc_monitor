@@ -41,7 +41,8 @@ tests/             # bats テスト（fixture JSON を入力にする）
 1. `transcript_path` の末尾の user / assistant エントリが `[Request interrupted by user` で始まり、`last_event_at` より新しければ、本体を Waiting にして本体分の権限待ちを消す。
 2. 応答が出る前の中断はマーカーも残らない。本体が Working で最後のイベントから 5 秒以上たち、pane の画面に `esc to interrupt` がなく、1.2 秒の間をおいても画面が変化しなければ Idle にする。
    入力欄に文字があると `esc to interrupt` は消えるため、文言だけでは判定しない。作業中の画面は経過秒の表示が変化し続ける。入力欄の直上の行は、待機中も通知が切り替わるので比較から除く。
-   未検証: これまでの確認は detach した tmux で行った。フォーカスのない pane でも経過秒が動き続けるかは Phase 4 で確認する。
+   フォーカスのない pane でも、作業中の画面は `focus-events` の設定にかかわらず変化し続ける。
+   未検証: 同じ tmux サーバーに複数のクライアントを attach した場合の移動（最後に操作したクライアントが動く想定）。
 
 どちらも公開仕様ではないので、読めない場合は状態を変えない。
 transcript の時刻は小数秒付きで、jq の `fromdateiso8601` に渡す前に小数部を落とす。`last_event_at` は小数付きの epoch 秒で保存する。
@@ -76,7 +77,7 @@ transcript の時刻は小数秒付きで、jq の `fromdateiso8601` に渡す�
 | 4. TUI | fzf で ↑↓/j/k、Enter、r、q と自動更新 | 状態変化が数秒で反映され、選択位置が保たれる |
 | 5. 導入 | 全プロジェクトへの hook 登録と README | 初期設計書の受け入れ条件を満たす |
 
-- TUI の自動更新が fzf で実現できない場合は、`read -t` を使う Bash ループに切り替える。
+- TUI の自動更新は fzf の `every(2)` を使う。一覧の生成はバックグラウンドで行い、`--track` が操作を止めないように、再読み込みは生成済みのファイルを読むだけにする。
 - 導入は Claude Code plugin 形式を第一候補にする。難しければ `~/.claude/settings.json` をバックアップして `jq` で追記する。どちらも実行前に確認する。
 - tmux のテストは専用サーバー（`tmux -L`）で行う。
 - 既存セッションの検出は MVP に含めない。

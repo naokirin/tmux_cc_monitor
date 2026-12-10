@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Usage: ccmon list
+# Usage: ccmon ui
+#        ccmon list
 #        ccmon name [-t %PANE | -t SESSION_ID] NAME
 #        ccmon jump %PANE | SESSION_ID
 set -u -o pipefail
@@ -12,6 +13,7 @@ KEEP_ENDED=86400
 SCREEN_GRACE=5
 # Long enough for the elapsed-seconds counter of a working Claude to change.
 SCREEN_INTERVAL=1.2
+HELP='j/k: select  enter: jump  r: refresh  q: quit'
 
 SET_STATUS='.status = (if .base_status != "ended" and (.pending | length) > 0 then "needs_input" else .base_status end)'
 # shellcheck disable=SC2016
@@ -147,23 +149,69 @@ collect() {
   done
 }
 
-list() {
+# One tab-separated line per session after a header line. Field 1 is the session id.
+table() {
   local started id pane socket repo task status target summary label
-  {
-    printf '%s\t' REPOSITORY TASK STATUS STARTED TARGET
-    printf '%s\n' SUMMARY
-    while IFS=$'\x1f' read -r started id pane socket repo task status target summary; do
-      case $status in
-        working) label=Working ;;
-        waiting) label=Waiting ;;
-        needs_input) label='Needs Input' ;;
-        *) label=Idle ;;
-      esac
-      printf '%s\t' "$repo" "$task" "$label"
-      printf '%(%m/%d %H:%M)T\t' "$started"
-      printf '%s\t%s\n' "$target" "$summary"
-    done < <(collect | sort -n)
-  } | column -t -s $'\t'
+  printf '\t%s' REPOSITORY TASK STATUS STARTED TARGET SUMMARY
+  echo
+  while IFS=$'\x1f' read -r started id pane socket repo task status target summary; do
+    case $status in
+      working) label=Working ;;
+      waiting) label=Waiting ;;
+      needs_input) label='Needs Input' ;;
+      *) label=Idle ;;
+    esac
+    printf '%s\t' "$id" "$repo" "$task" "$label"
+    printf '%(%m/%d %H:%M)T\t' "$started"
+    printf '%s\t%s\n' "$target" "$summary"
+  done < <(collect | sort -n)
+}
+
+list() { table | cut -f2- | column -t -s $'\t'; }
+
+# "id<TAB>aligned columns", for fzf to show the columns and act on the id.
+rows() {
+  local t
+  t=$(table)
+  paste <(cut -f1 <<<"$t") <(cut -f2- <<<"$t" | column -t -s $'\t')
+}
+
+# The slow part stays out of fzf's reload, which blocks the cursor while --track
+# looks for the selected row.
+refresh() {
+  local file=$1
+  # fzf starts a new run while the previous one is still going.
+  exec 8>"$file.lock"
+  flock -n 8 || return 0
+  rows >"$file.tmp" && mv -f "$file.tmp" "$file" && printf 'reload-sync:cat %q' "$file"
+}
+
+# Prints the ui's footer after jumping to REF.
+enter() {
+  local error
+  error=$(jump "$1" 2>&1) || printf '%s\n' "$error"
+  printf '%s\n' "$HELP"
+}
+
+ui() {
+  local self tmp refresh_cmd
+  self=$(printf '%q' "$(readlink -f "${BASH_SOURCE[0]}")")
+  tmp=$(mktemp -d) || return
+  # shellcheck disable=SC2064
+  trap "rm -rf $(printf '%q' "$tmp")" EXIT
+  refresh_cmd="$self refresh $(printf '%q' "$tmp/rows")"
+  # The user's fzf defaults could rebind keys or turn the query input back on.
+  unset FZF_DEFAULT_OPTS FZF_DEFAULT_OPTS_FILE
+  rows | fzf --with-shell 'bash -c' --no-input --no-sort --layout=reverse --pointer='>' \
+    --delimiter=$'\t' --with-nth=2 --id-nth=1 --track --header-lines=1 \
+    --footer="$HELP" \
+    --bind 'j:down,k:up,q:abort' \
+    --bind "every(2):bg-transform:$refresh_cmd" \
+    --bind "r:bg-transform:$refresh_cmd" \
+    --bind "enter:transform-footer:$self enter {1}" \
+    --bind "double-click:transform-footer:$self enter {1}"
+  # 130 is fzf's status for quitting without a selection.
+  [[ $? -eq 130 ]]
 }
 
 # Sets $id, $socket and $pane for the live session that REF (pane or session id) names.
@@ -208,8 +256,12 @@ name() {
 
 mkdir -p "$DIR/sessions" "$DIR/locks" || exit
 case ${1-} in
+  ui) ui ;;
   list) list ;;
+  # Internal: the ui's key bindings.
+  refresh) refresh "$2" ;;
+  enter) TMUX=${TMUX-} enter "${2-}" ;;
   name) shift; TMUX=${TMUX-} name "$@" ;;
   jump) shift; TMUX=${TMUX-} jump "$@" ;;
-  *) echo 'usage: ccmon list | ccmon name [-t TARGET] NAME | ccmon jump TARGET' >&2; exit 2 ;;
+  *) echo 'usage: ccmon ui | ccmon list | ccmon name [-t TARGET] NAME | ccmon jump TARGET' >&2; exit 2 ;;
 esac
