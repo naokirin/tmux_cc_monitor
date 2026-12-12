@@ -4,9 +4,9 @@ tmux で並行して動かしている Claude Code セッションを一覧表�
 
 ```text
   REPOSITORY       TASK          STATUS        STARTED      UPDATED  TARGET    SUMMARY
+  another-project  code-review   Waiting       11:00        11:05    work:2.1  この差分をレビューして
 > game-project     UI layout     Working       12/10 10:20  11:42    work:0.0  レイアウトを調整して
   game-project     Unknown       *Needs Input  10:35        11:40    work:1.0  Steam API を調べて
-  another-project  code-review   Waiting       11:00        11:05    work:2.1  この差分をレビューして
 
 ──────────────────────────────────────────────────────────────────────────────
   Title    UI のレイアウト調整
@@ -233,6 +233,8 @@ Claude Code は `vm` で入ったシェルから起動してください。起�
 | Enter、ダブルクリック | 選んだセッションの pane に移動 |
 | r | 一覧を更新 |
 | q、Esc | 終了 |
+
+一覧はリポジトリ名の順に並び、同じリポジトリ内は開始日時の古い順です。
 
 STARTED は開始日時、UPDATED はメインの agent の最後のイベント日時です。当日は時刻だけを表示します。
 

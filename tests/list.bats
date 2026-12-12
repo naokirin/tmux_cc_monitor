@@ -57,6 +57,13 @@ transcript() {
   [[ "$(row a)" =~ ^repo-a\ +画面の調整\ +Working\ +([0-9/]+\ )?[0-9:]+\ +([0-9/]+\ )?[0-9:]+\ +0:0\.0\ +直して ]]
 }
 
+@test "sessions are sorted by repository, then by start time" {
+  session a "{\"repository\": \"zeta\", \"started_at\": $((NOW - 30))}"
+  session b "{\"repository\": \"alpha\", \"started_at\": $((NOW - 10)), \"task_name\": \"newer\"}"
+  session c "{\"repository\": \"alpha\", \"started_at\": $((NOW - 20)), \"task_name\": \"older\"}"
+  [ "$("$CCMON" list | awk 'NR > 1 {print $1, $2}' | tr '\n' ,)" = 'alpha older,alpha newer,zeta Unknown,' ]
+}
+
 @test "today's times omit the date, and older ones keep it" {
   local old=$((NOW - 172800))
   # Run across midnight, NOW would no longer be today.

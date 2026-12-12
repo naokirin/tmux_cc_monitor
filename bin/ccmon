@@ -260,7 +260,7 @@ table() {
     printf '%s' "$summary"
     [[ -z $with_detail ]] || detail "$id" "$label" "$target"
     echo
-  done < <(collect | sort -n)
+  done < <(collect | sort -t $'\x1f' -k4,4 -k1,1n)
 }
 
 # Colors the sessions that wait on the user. Runs after column, which would count the
