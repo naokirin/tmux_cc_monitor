@@ -48,7 +48,7 @@ selected() { screen | grep '^>'; }
 key() { t send-keys -t "$UI" "$1"; }
 
 @test "shows the header and hides session ids" {
-  screen | grep -q 'REPOSITORY *TASK *STATUS *STARTED *TARGET *SUMMARY'
+  screen | grep -q 'REPOSITORY *TASK *STATUS *STARTED *UPDATED *TARGET *SUMMARY'
   [[ "$(selected)" =~ ^\>\ repo-a\ +Unknown\ +Waiting ]]
 }
 
@@ -116,6 +116,39 @@ key() { t send-keys -t "$UI" "$1"; }
   key Enter
   wait_screen 'was not started in tmux'
   screen | grep -q 'j/k: select'
+}
+
+@test "the lower pane follows the selection and the help stays on the last line" {
+  local transcript=$BATS_TEST_TMPDIR/t.jsonl
+  jq -nc '{type: "last-prompt", lastPrompt: "fix the\nlayout"},
+    {type: "assistant", gitBranch: "topic", message: {model: "claude-x",
+      usage: {input_tokens: 1000, cache_read_input_tokens: 2000, cache_creation_input_tokens: 0},
+      content: [{type: "text", text: "on it"}, {type: "tool_use", name: "Bash", input: {command: "make (all)"}}]}}' \
+    >"$transcript"
+  session b 200
+  jq -c --arg t "$transcript" '.transcript_path = $t | .cwd = "/work/b" | .status = "needs_input"
+    | .pending = [{agent: "x", tool: "Bash"}]' "$SESSIONS/b.json" >"$SESSIONS/b.t" && mv "$SESSIONS/b.t" "$SESSIONS/b.json"
+  key r
+  wait_screen repo-b
+  wait_screen 'Session *a'
+  # Tall enough for every group of the detail.
+  tmux -S "$OUTER" resize-window -x 120 -y 40
+  key j
+  wait_screen 'Session *b'
+  wait_screen '^  Time '
+  for line in 'Status *\*Needs Input - permission for Bash (subagent)' 'Tool *Bash make (all)' \
+    'Prompt *❯ fix the layout' 'Reply *on it' 'Model *claude-x, context 3k tokens' 'Branch *topic' 'Dir */work/b'; do
+    screen | grep -q "$line"
+  done
+  [ "$(screen | grep -oE '┄+|^  (Title|Status|Prompt|Tool|Reply|Model|Session|Branch|Dir|Time) ' |
+    sed 's/┄.*/|/' | tr -d ' ' | tr '\n' ' ')" = 'Status Branch Dir | Prompt | Tool Reply | Model Session | Time ' ]
+  [[ "$(screen | tail -1)" == *'j/k: select'* ]]
+}
+
+@test "the lower pane follows changes to the selected session" {
+  wait_screen 'Status *Waiting'
+  jq -c '.cwd = "/moved"' "$SESSIONS/a.json" >"$SESSIONS/a.t" && mv "$SESSIONS/a.t" "$SESSIONS/a.json"
+  wait_screen 'Dir */moved'
 }
 
 @test "q quits" {

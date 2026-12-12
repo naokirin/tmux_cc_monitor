@@ -3,10 +3,27 @@
 tmux で並行して動かしている Claude Code セッションを一覧表示し、選んだセッションの pane に移動するツールです。
 
 ```text
-  REPOSITORY       TASK          STATUS       STARTED      TARGET  SUMMARY
-> game-project     UI layout     Working      12/10 10:20  work:0.0  レイアウトを調整して
-  game-project     Unknown       *Needs Input 12/10 10:35  work:1.0  Steam API を調べて
-  another-project  code-review   Waiting      12/10 11:00  work:2.1  この差分をレビューして
+  REPOSITORY       TASK          STATUS        STARTED      UPDATED  TARGET    SUMMARY
+> game-project     UI layout     Working       12/10 10:20  11:42    work:0.0  レイアウトを調整して
+  game-project     Unknown       *Needs Input  10:35        11:40    work:1.0  Steam API を調べて
+  another-project  code-review   Waiting       11:00        11:05    work:2.1  この差分をレビューして
+
+──────────────────────────────────────────────────────────────────────────────
+  Title    UI のレイアウト調整
+  Status   Working
+  Branch   main
+  Dir      /home/me/game-project
+  ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄
+  Prompt   ❯ レイアウトを調整して
+  ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄
+  Tool     Edit /home/me/game-project/ui.gd
+  Reply    余白の指定を Container 側にまとめます。
+  ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄
+  Model    claude-sonnet-5-5, context 84k tokens, mode default
+  Session  89d3cce2-..., pid 12345, pane work:0.0
+  ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄
+  Time     started 12/10 10:20 (1d), updated 11:42 (10s ago)
+  ──────────────────────────────────────────────────────────────────────────
   j/k: select  enter: jump  r: refresh  q: quit
 ```
 
@@ -217,6 +234,24 @@ Claude Code は `vm` で入ったシェルから起動してください。起�
 | r | 一覧を更新 |
 | q、Esc | 終了 |
 
+STARTED は開始日時、UPDATED はメインの agent の最後のイベント日時です。当日は時刻だけを表示します。
+
+`ccmon ui` の下半分には、選択中のセッションの詳細を表示します。取得できない項目は省略します。
+
+| 項目 | 内容 |
+|---|---|
+| Title | Claude Code が付けた会話のタイトル |
+| Status | 状態と、待っている内容（権限確認の対象ツール、質問、プラン承認など） |
+| Branch、Dir | git のブランチと作業ディレクトリ |
+| Prompt | 直近のプロンプトの先頭 |
+| Tool | 最後に呼び出したツールと、その入力の先頭 |
+| Reply | 直近の応答の先頭 |
+| Model | モデル、直近の応答時点のコンテキスト量、permission mode |
+| Session | セッション ID、プロセス ID、pane |
+| Time | 開始・更新日時と経過時間 |
+
+Title、Tool、Reply、Model、Branch と全文に近い Prompt は、表示のたびに transcript の末尾 200 行から読みます。transcript の形式は Claude Code の内部仕様なので、更新で表示されなくなる可能性があります。項目が収まらない場合は長い値の行数を減らし、それでも収まらなければ下の項目から切り捨てます。
+
 TASK は `ccmon name` で付けた名前、`claude --name` か `/rename` の名前、`Unknown` の順で表示します。
 
 | STATUS | 意味 |
@@ -237,7 +272,7 @@ TASK は `ccmon name` で付けた名前、`claude --name` か `/rename` の名�
 - 作業ディレクトリ、リポジトリ名、transcript と hook のパス
 - tmux の pane とソケット、Claude のプロセス ID
 
-プロンプトの全文と、ツールの入出力は保存しません。保存先は環境変数 `AGENT_MONITOR_STATE_DIR` で変えられます。この場合は、Claude Code と `ccmon` の両方に設定してください。
+プロンプトの全文と、ツールの入出力は状態ファイルに保存しません。`ccmon ui` は詳細表示のために、transcript から読んだプロンプト、応答、ツール入力の先頭 300 文字までを、終了するまで一時ディレクトリ（所有者だけが読めます）に置きます。`--vm` の場合は Mac の一時ディレクトリです。保存先は環境変数 `AGENT_MONITOR_STATE_DIR` で変えられます。この場合は、Claude Code と `ccmon` の両方に設定してください。
 
 ## 更新
 

@@ -51,10 +51,18 @@ transcript() {
   echo "$BATS_TEST_TMPDIR/t.jsonl"
 }
 
-@test "lists repository, task, status, target and summary" {
+@test "lists repository, task, status, times, target and summary" {
   pane 'esc to interrupt'
   session a "$(in_pane | jq -c '. + {task_name: "画面の調整", summary: "直して"}')"
-  [[ "$(row a)" =~ ^repo-a\ +画面の調整\ +Working\ +[0-9/]+\ [0-9:]+\ +0:0\.0\ +直して ]]
+  [[ "$(row a)" =~ ^repo-a\ +画面の調整\ +Working\ +([0-9/]+\ )?[0-9:]+\ +([0-9/]+\ )?[0-9:]+\ +0:0\.0\ +直して ]]
+}
+
+@test "today's times omit the date, and older ones keep it" {
+  local old=$((NOW - 172800))
+  # Run across midnight, NOW would no longer be today.
+  NOW=$(date +%s)
+  session a "{\"started_at\": $old.5, \"last_event_at\": $NOW.5}"
+  [[ "$(row a)" == *" $(date -d "@$old" '+%m/%d %H:%M')  $(date -d "@$NOW" +%H:%M) "* ]]
 }
 
 @test "the header lines up with the columns" {

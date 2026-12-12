@@ -66,6 +66,12 @@ viewing() { t display -p -c "$(t list-clients -F '#{client_name}')" '#{pane_id}'
   [ "$(viewing)" = "$TARGET" ]
 }
 
+@test "shows the detail sent along with the VM's rows" {
+  start_ui
+  wait_screen 'Session *a'
+  [[ "$(screen | tail -1)" == *'j/k: select'* ]]
+}
+
 @test "a session without a host pane says why enter does nothing" {
   start_ui
   session a ''
