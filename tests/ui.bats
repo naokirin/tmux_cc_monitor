@@ -102,7 +102,7 @@ key() { t send-keys -t "$UI" "$1"; }
   key j; wait_screen '^> repo-b'
   rm "$SESSIONS/b.json"
   for _ in $(seq 100); do screen | grep -q repo-b || break; sleep 0.1; done
-  ! screen | grep -q repo-b
+  [[ "$(screen)" != *repo-b* ]]
   key k; wait_screen '^> repo-a'
   key j; wait_screen '^> repo-c'
 }
