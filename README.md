@@ -242,10 +242,9 @@ SUMMARY は通常、直近のプロンプトの先頭です。`Waiting` の間�
 
 `*Needs Input` の間は、SUMMARY にプロンプトの代わりに待っている内容を表示します。
 
-権限確認を承認した瞬間に発火する hook はありません。そのため `ccmon` は pane の末尾 3 行を読み、`esc to interrupt` があれば承認済みとみなして Working を表示します。次の場合は、ツールが終わるまで `*Needs Input` のままです。
+権限確認を承認した瞬間に発火する hook はありません。そのため `ccmon` は pane（`--vm` の場合はホストの pane）の末尾 3 行を読み、`esc to interrupt` があれば承認済みとみなして Working を表示します。次の場合は、ツールが終わるまで `*Needs Input` のままです。
 
 - 入力欄に文字がある（`esc to interrupt` が消えます）
-- `--vm` の構成（VM から画面を読めません）
 
 | 待ち | 表示する内容 |
 |---|---|

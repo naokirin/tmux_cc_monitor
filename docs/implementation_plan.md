@@ -46,7 +46,7 @@ tests/             # bats テスト（fixture JSON を入力にする）
 
 どちらも公開仕様ではないので、読めない場合は状態を変えない。
 
-権限の承認でも Hook は発火しない（次は完了後の `PostToolUse`）。Needs Input のセッションは、画面の末尾 3 行に `esc to interrupt` があれば Working と表示する。確認ダイアログの末尾は `esc to cancel`。状態ファイルは変えず、読み違いが次の更新で直るようにする。
+権限の承認でも Hook は発火しない（次は完了後の `PostToolUse`）。Needs Input のセッションは、画面の末尾 3 行に `esc to interrupt` があれば Working と表示する。確認ダイアログの末尾は `esc to cancel`。状態ファイルは変えず、読み違いが次の更新で直るようにする。VM 構成では画面がホストにしかないため、ホストが作業中と読んだ pane を `CCMON_WORKING_PANES` で VM に伝える。
 transcript の時刻は小数秒付きで、jq の `fromdateiso8601` に渡す前に小数部を落とす。`last_event_at` は小数付きの epoch 秒で保存する。
 
 ## Task Name と Summary

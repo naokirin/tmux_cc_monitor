@@ -116,3 +116,15 @@ viewing() { t display -p -c "$(t list-clients -F '#{client_name}')" '#{pane_id}'
   grep -q 'evil]0;titledone' "$BATS_TEST_TMPDIR/rows"
   ! grep -q $'[\033\007]' "$BATS_TEST_TMPDIR/rows"
 }
+
+@test "a permission approved on the host's screen shows as working" {
+  t new-session -d -s work -x 120 -y 30 "printf '  auto mode on - esc to interrupt\n'; sleep 120"
+  TARGET=$(t list-panes -t work -F '#{pane_id}')
+  session a "$TARGET"
+  jq -c '.status = "needs_input" | .summary = "the prompt" | .pending = [{agent: "", tool: "Bash"}]' \
+    "$SESSIONS/a.json" >"$SESSIONS/a.t" && mv "$SESSIONS/a.t" "$SESSIONS/a.json"
+  t new-session -d -s mon -x 120 -y 30 "PATH='$BATS_TEST_TMPDIR/bin':\$PATH $CCMON ui --vm testvm; sleep 120"
+  UI=$(t list-panes -t mon -F '#{pane_id}')
+  wait_screen 'repo-a.*Working.*the prompt'
+  [ "$(jq -r .status "$SESSIONS/a.json")" = needs_input ]
+}

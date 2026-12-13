@@ -122,7 +122,7 @@ without_notices() {
 # No hook fires when a permission is approved, so only the screen can tell. Only its
 # last lines count, because the dialog may quote these words from the command.
 footer_says_working() {
-  [[ $(screen "$1" "$2" | grep -v '^[[:space:]]*$' | tail -n 3) == *'esc to interrupt'* ]]
+  [[ $(grep -v '^[[:space:]]*$' | tail -n 3) == *'esc to interrupt'* ]]
 }
 
 row() {
@@ -204,7 +204,8 @@ collect() {
 
     if [[ $status == needs_input ]]; then
       # The state file keeps the wait, so that a misread lasts only until the next refresh.
-      if [[ $target != - ]] && footer_says_working "$socket" "$pane"; then
+      if [[ ${CCMON_WORKING_PANES-} == *",$host,"* && -n $host ]] ||
+        { [[ $target != - ]] && screen "$socket" "$pane" | footer_says_working; }; then
         status=working
       else
         summary=$waits
@@ -377,14 +378,27 @@ run_limited() {
   return "$status"
 }
 
+# A VM cannot see this machine's screens, so it is told which panes show a working
+# Claude. Sets $working to ",%1,%2," from the panes of the previous rows.
+host_working_panes() {
+  local id pane _
+  working=,
+  while IFS=$'\t' read -r id pane _; do
+    [[ $pane =~ ^%[0-9]+$ ]] && tmux capture-pane -p -t "$pane" 2>/dev/null | footer_says_working &&
+      working+=$pane,
+  done 2>/dev/null <"${CCMON_UI_DIR-}/rows"
+}
+
 # The VM's output reaches this terminal, so every control character is dropped and the
 # color is added on this side.
 vm_rows() {
-  local out t
+  local out t working
   out=$(mktemp) || return
+  host_working_panes
   # limactl would otherwise read the keystrokes meant for fzf.
   if run_limited "$VM_TIMEOUT" limactl shell --workdir / "$CCMON_VM" \
-    sh -c 'NO_COLOR=1 "$HOME/.local/bin/ccmon" rows' </dev/null >"$out"; then
+    sh -c 'NO_COLOR=1 CCMON_WORKING_PANES="$1" "$HOME/.local/bin/ccmon" rows' sh "$working" \
+    </dev/null >"$out"; then
     t=$(LC_ALL=C tr -d '\000-\010\013-\037\177' <"$out")
     rm -f "$out"
     highlight <<<"$t"
