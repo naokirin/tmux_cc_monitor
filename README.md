@@ -3,7 +3,8 @@
 tmux で並行して動かしている Claude Code セッションを一覧表示し、選んだセッションの pane に移動するツールです。
 
 ```text
-  tmux_cc_monitor v0.1.0
+  tmux_cc_monitor v0.1.0   *Needs Input 1   Waiting 1   Working 1
+──────────────────────────────────────────────────────────────────────────────
   REPOSITORY       TASK          STATUS        STARTED      UPDATED  TARGET    SUMMARY
   another-project  code-review   Waiting       11:00        11:05    work:2.1  指摘の 2 件を直しますか？
 > game-project     UI layout     Working       12/10 10:20  11:42    work:0.0  レイアウトを調整して
@@ -272,7 +273,7 @@ STARTED は開始日時、UPDATED はメインの agent の最後のイベント
 
 Title、Tool、Reply、Model、Branch と全文に近い Prompt は、表示のたびに transcript の末尾 200 行から読みます。transcript の形式は Claude Code の内部仕様なので、更新で表示されなくなる可能性があります。項目が収まらない場合は、Reply 以外の長い値、Reply の順に行数を減らし、それでも収まらなければ下の項目から切り捨てます。
 
-`ccmon ui` の上部にはツール名と `.claude-plugin/plugin.json` のバージョンを、下部には Plan の使用率（5 時間枠と 1 週間枠）とリセット日時を表示します。
+`ccmon ui` の上部にはツール名、`.claude-plugin/plugin.json` のバージョン、状態ごとのセッション数（0 件の状態は省略）を、下部には Plan の使用率（5 時間枠と 1 週間枠）とリセット日時を表示します。
 
 - `ccmon ui` の表示中にキャッシュが 5 分以上古くなると、`claude -p /usage` を裏で実行して更新します（[使用率の自動更新](#使用率の自動更新)）。
 - 値は Claude Code が `~/.claude.json`（`CLAUDE_CONFIG_DIR` を設定している場合はその中の `.claude.json`）にキャッシュしたものです。`as of` はキャッシュの取得日時で、現在の使用率とは差があることがあります。

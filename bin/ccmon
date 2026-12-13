@@ -545,6 +545,18 @@ title() {
   printf 'tmux_cc_monitor%s' "${BASH_REMATCH[1]:+ v${BASH_REMATCH[1]}}"
 }
 
+# The title and how many sessions are in each status. Counted from the detail fields,
+# because wide characters shift the STATUS column of the list.
+header() {
+  local line label n
+  line=$(title)
+  for label in '*Needs Input' Waiting Working Idle; do
+    n=$(grep -cF $'\tStatus   '"$label" "${CCMON_UI_DIR-}/rows" 2>/dev/null)
+    ((n)) && line+="   $label $n"
+  done
+  highlight <<<"$line"
+}
+
 ui() {
   local tmp show_footer
   tmp=$(mktemp -d) || return
@@ -559,10 +571,11 @@ ui() {
   unset FZF_DEFAULT_OPTS FZF_DEFAULT_OPTS_FILE
   # shellcheck disable=SC2016
   source_rows | tee "$tmp/rows" | fzf --with-shell 'bash -c' --ansi --no-input --no-sort --layout=reverse --pointer='>' \
-    --delimiter=$'\t' --with-nth=3 --id-nth=1 --track --header-lines=1 \
+    --delimiter=$'\t' --with-nth=3 --id-nth=1 --track --header-lines=1 --header-border=bottom --header-lines-border=none \
     --header="$(title)" --footer="$HELP" \
     --bind 'j:down,k:up,q:abort' \
     --bind "load,focus,resize:$show_footer" \
+    --bind 'load:+transform-header:"$CCMON_SELF" header' \
     --bind 'every(2):bg-transform:"$CCMON_SELF" refresh "$CCMON_UI_DIR/rows"' \
     --bind 'r:bg-transform:"$CCMON_SELF" refresh "$CCMON_UI_DIR/rows"' \
     --bind 'enter:transform-footer:"$CCMON_SELF" enter {1} {2} {4..}' \
@@ -648,6 +661,7 @@ case ${1-} in
   # Internal: the ui's key bindings.
   refresh) refresh "$2" ;;
   footer) footer "${2-}" ;;
+  header) header ;;
   enter) TMUX=${TMUX-} enter "${2-}" "${3-}" "${4-}" ;;
   name) shift; TMUX=${TMUX-} name "$@" ;;
   jump) shift; TMUX=${TMUX-} jump "$@" ;;

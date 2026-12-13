@@ -56,6 +56,19 @@ key() { t send-keys -t "$UI" "$1"; }
   [[ "$(selected)" =~ ^\>\ repo-a\ +Unknown\ +Waiting ]]
 }
 
+@test "a line separates the title from the list" {
+  [[ "$(screen | sed -n 2p)" == *───* ]]
+  [[ "$(screen | sed -n 3p)" == *REPOSITORY* ]]
+}
+
+@test "the title line counts the sessions in each status, and follows changes" {
+  wait_screen 'tmux_cc_monitor.* Waiting 1$'
+  session b 200
+  jq -c '.status = "needs_input" | .pending = [{agent: "", tool: "Bash"}]' \
+    "$SESSIONS/b.json" >"$SESSIONS/b.t" && mv "$SESSIONS/b.t" "$SESSIONS/b.json"
+  wait_screen 'tmux_cc_monitor.* \*Needs Input 1   Waiting 1$'
+}
+
 @test "a session waiting on the user is starred and colored" {
   jq -c '.status = "needs_input" | .base_status = "waiting" | .pending = [{agent: "", tool: "Bash"}]' \
     "$SESSIONS/a.json" >"$SESSIONS/a.t" && mv "$SESSIONS/a.t" "$SESSIONS/a.json"
