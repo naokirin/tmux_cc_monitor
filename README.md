@@ -319,6 +319,8 @@ rm ~/.local/bin/ccmon
 rm -r ~/.local/state/agent-monitor
 ```
 
+使用率の自動更新を使った場合は、`~/.claude/projects/` に `agent-monitor` で終わる空のディレクトリが残ることがあります。
+
 設定を戻しきれない場合は、`~/.claude/settings.json.before-ccmon` と見比べてください。バックアップを上書きで戻すと、導入後に加えた設定も失われます。
 
 ## 制限
