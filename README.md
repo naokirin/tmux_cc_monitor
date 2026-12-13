@@ -3,6 +3,7 @@
 tmux で並行して動かしている Claude Code セッションを一覧表示し、選んだセッションの pane に移動するツールです。
 
 ```text
+  tmux_cc_monitor v0.1.0
   REPOSITORY       TASK          STATUS        STARTED      UPDATED  TARGET    SUMMARY
   another-project  code-review   Waiting       11:00        11:05    work:2.1  この差分をレビューして
 > game-project     UI layout     Working       12/10 10:20  11:42    work:0.0  レイアウトを調整して
@@ -24,6 +25,7 @@ tmux で並行して動かしている Claude Code セッションを一覧表�
   ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄
   Time     started 12/10 10:20 (1d), updated 11:42 (10s ago)
   ──────────────────────────────────────────────────────────────────────────
+  Usage    5h 23% (reset 16:20)  Week 11% (reset 12/19 09:00)  as of 11:25
   j/k: select  enter: jump  r: refresh  q: quit
 ```
 
@@ -254,6 +256,25 @@ STARTED は開始日時、UPDATED はメインの agent の最後のイベント
 
 Title、Tool、Reply、Model、Branch と全文に近い Prompt は、表示のたびに transcript の末尾 200 行から読みます。transcript の形式は Claude Code の内部仕様なので、更新で表示されなくなる可能性があります。項目が収まらない場合は長い値の行数を減らし、それでも収まらなければ下の項目から切り捨てます。
 
+`ccmon ui` の上部にはツール名と `.claude-plugin/plugin.json` のバージョンを、下部には Plan の使用率（5 時間枠と 1 週間枠）とリセット日時を表示します。
+
+- `ccmon ui` の表示中にキャッシュが 5 分以上古くなると、`claude -p /usage` を裏で実行して更新します（[使用率の自動更新](#使用率の自動更新)）。
+- 値は Claude Code が `~/.claude.json`（`CLAUDE_CONFIG_DIR` を設定している場合はその中の `.claude.json`）にキャッシュしたものです。`as of` はキャッシュの取得日時で、現在の使用率とは差があることがあります。
+- 取得後にリセット日時を過ぎた枠は `--` と表示します。
+- キャッシュがない場合は、行ごと表示しません。
+- 幅が狭い場合はバーを省きます。
+- `--vm` の場合は VM の値を表示します。
+
+### 使用率の自動更新
+
+通常の会話ではキャッシュが更新されないことがあるため、`ccmon` から更新します。
+
+- モデルは呼び出しません。
+- hook と MCP サーバーを無効にし、会話を保存せずに実行するので、一覧には表示されません。
+- 間隔は環境変数 `CCMON_USAGE_INTERVAL`（秒、既定は 300）で変えられます。`0` で無効になります。`--vm` の場合は VM 側の値が使われます。
+- キャッシュがない場合（API キーで使っている場合など）は実行しません。
+- `claude` は `PATH`、次に `~/.local/bin/claude` から探します。`--vm` で更新されない場合は、VM の `~/.local/bin/claude` にリンクしてください。
+
 TASK は `ccmon name` で付けた名前、`claude --name` か `/rename` の名前、`Unknown` の順で表示します。
 
 | STATUS | 意味 |
@@ -273,6 +294,8 @@ TASK は `ccmon name` で付けた名前、`claude --name` か `/rename` の名�
 - セッション名と、`ccmon name` で付けた名前
 - 作業ディレクトリ、リポジトリ名、transcript と hook のパス
 - tmux の pane とソケット、Claude のプロセス ID
+
+Plan の使用率は `.claude.json` から表示のたびに読み、状態ファイルには保存しません。
 
 プロンプトの全文と、ツールの入出力は状態ファイルに保存しません。`ccmon ui` は詳細表示のために、transcript から読んだプロンプト、応答、ツール入力の先頭 300 文字までを、終了するまで一時ディレクトリ（所有者だけが読めます）に置きます。`--vm` の場合は Mac の一時ディレクトリです。保存先は環境変数 `AGENT_MONITOR_STATE_DIR` で変えられます。この場合は、Claude Code と `ccmon` の両方に設定してください。
 
@@ -304,6 +327,7 @@ rm -r ~/.local/state/agent-monitor
 - 画面に時計などが常に表示される設定では、出力前の中断が Working のままになります。次の操作で正しい状態に戻ります。
 - 同じ tmux サーバーに複数のクライアントを attach した場合は、最後に操作したクライアントが移動する想定です（未確認）。
 - hook の導入前から起動しているセッションは検出しません。
+- Plan の使用率のキャッシュは Claude Code の内部仕様です。更新で表示されなくなる可能性があります。通常の会話では更新されないことがあり、`ccmon ui` は `/usage` の実行で更新します。
 
 ## 開発
 

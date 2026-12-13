@@ -3,7 +3,8 @@
 # A stand-in limactl runs the "VM" command locally, with its own HOME and state directory.
 # The tmux server under test plays the host.
 setup() {
-  unset TMUX TMUX_PANE CCMON_VM
+  unset TMUX TMUX_PANE CCMON_VM CLAUDE_CONFIG_DIR
+  export CCMON_USAGE_INTERVAL=0
   CCMON=$(readlink -f "$BATS_TEST_DIRNAME/../bin/ccmon")
   SOCK=$BATS_TEST_TMPDIR/sock
   OUTER=$BATS_TEST_TMPDIR/outer
@@ -70,6 +71,13 @@ viewing() { t display -p -c "$(t list-clients -F '#{client_name}')" '#{pane_id}'
   start_ui
   wait_screen 'Session *a'
   [[ "$(screen | tail -1)" == *'j/k: select'* ]]
+}
+
+@test "shows the usage of the VM's plan" {
+  jq -nc '{cachedUsageUtilization: {fetchedAtMs: 0, utilization: {five_hour: {utilization: 42, resets_at: null}}}}' \
+    >"$VM/home/.claude.json"
+  start_ui
+  wait_screen 'Usage *5h .* 42% *as of'
 }
 
 @test "a session without a host pane says why enter does nothing" {

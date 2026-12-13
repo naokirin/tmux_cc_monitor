@@ -7,12 +7,16 @@ setup() {
   SOCK=$BATS_TEST_TMPDIR/sock
   OUTER=$BATS_TEST_TMPDIR/outer
   SESSIONS=$AGENT_MONITOR_STATE_DIR/sessions
+  export CCMON_USAGE_INTERVAL=0
+  export CLAUDE_CONFIG_DIR=$BATS_TEST_TMPDIR/claude
+  mkdir -p "$CLAUDE_CONFIG_DIR"
   mkdir -p "$SESSIONS" "$AGENT_MONITOR_STATE_DIR/locks"
 
   t new-session -d -s work -x 120 -y 30 'sleep 120'
   TARGET=$(t list-panes -t work -F '#{pane_id}')
   session a 100
-  t new-session -d -s mon -x 120 -y 30 -e AGENT_MONITOR_STATE_DIR="$AGENT_MONITOR_STATE_DIR" "$CCMON ui; sleep 120"
+  t new-session -d -s mon -x 120 -y 30 -e AGENT_MONITOR_STATE_DIR="$AGENT_MONITOR_STATE_DIR" \
+    -e CLAUDE_CONFIG_DIR="$CLAUDE_CONFIG_DIR" "$CCMON ui; sleep 120"
   UI=$(t list-panes -t mon -F '#{pane_id}')
   tmux -S "$OUTER" -f /dev/null new-session -d -x 120 -y 30 "tmux -S $SOCK attach -t mon"
   wait_screen 'repo-a'
@@ -149,6 +153,37 @@ key() { t send-keys -t "$UI" "$1"; }
   wait_screen 'Status *Waiting'
   jq -c '.cwd = "/moved"' "$SESSIONS/a.json" >"$SESSIONS/a.t" && mv "$SESSIONS/a.t" "$SESSIONS/a.json"
   wait_screen 'Dir */moved'
+}
+
+# usage FIVE_HOUR_RESET: writes Claude Code's usage cache.
+usage() {
+  jq -nc --arg reset "$1" --argjson at "$(date +%s)" '{cachedUsageUtilization: {fetchedAtMs: ($at * 1000),
+    utilization: {five_hour: {utilization: 23.4, resets_at: $reset},
+      seven_day: {utilization: 80, resets_at: "2999-01-02T03:04:05.123456+00:00"}}}}' \
+    >"$CLAUDE_CONFIG_DIR/.claude.json"
+}
+
+@test "shows the title and version at the top" {
+  local version
+  version=$(jq -r .version "$BATS_TEST_DIRNAME/../.claude-plugin/plugin.json")
+  screen | head -1 | grep -qF "tmux_cc_monitor v$version"
+}
+
+@test "shows the plan's usage above the help, and follows changes" {
+  wait_screen 'Session *a'
+  [[ "$(screen)" != *Usage* ]]
+  usage 2999-01-01T00:00:00.5+00:00
+  wait_screen 'Usage *5h ██░░░░░░░░ 23% (reset .*)  Week ████████░░ 80% (reset .*)  as of'
+  [[ "$(screen | tail -2 | head -1)" == *Usage* ]]
+  [[ "$(screen | tail -1)" == *'j/k: select'* ]]
+  # Too narrow for the bars.
+  tmux -S "$OUTER" resize-window -x 90 -y 30
+  wait_screen '5h 23% (reset .*)  Week 80%'
+}
+
+@test "a usage window that has reset since it was cached shows no percentage" {
+  usage 2000-01-01T00:00:00+00:00
+  wait_screen '5h --  Week .* 80%'
 }
 
 @test "q quits" {

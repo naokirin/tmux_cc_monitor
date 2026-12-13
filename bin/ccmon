@@ -15,6 +15,9 @@ SCREEN_GRACE=5
 # Long enough for the elapsed-seconds counter of a working Claude to change.
 SCREEN_INTERVAL=1.2
 VM_TIMEOUT=5
+# Seconds between refreshes of the plan's usage. 0 turns them off.
+USAGE_INTERVAL=${CCMON_USAGE_INTERVAL:-300}
+[[ $USAGE_INTERVAL =~ ^[0-9]+$ ]] || USAGE_INTERVAL=300
 HELP='j/k: select  enter: jump  r: refresh  q: quit'
 
 SET_STATUS='.status = (if .base_status != "ended" and (.pending | length) > 0 then "needs_input" else .base_status end)'
@@ -69,6 +72,16 @@ def blocks: .message.content | if type == "array" then .[] else empty end;
     (last($e[] | .gitBranch // empty) // ""),
     (last($e[] | .aiTitle // empty) // "")
   ] | map(clip) | join("\u001f")'
+
+# Claude Code's own cache of the plan's usage, an internal format:
+# "5h% 5h-reset 7d% 7d-reset fetched-at", with - for a missing value.
+USAGE='
+def epoch: if . then sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601 else "-" end;
+.cachedUsageUtilization | select(.utilization)
+| [ (.utilization.five_hour, .utilization.seven_day
+     | (.utilization | if . then floor else "-" end), (.resets_at | epoch)),
+    (.fetchedAtMs / 1000 | floor)
+  ] | join(" ")'
 
 # Prints the epoch time of the interrupt marker if it ends the transcript.
 INTERRUPTED='
@@ -281,13 +294,34 @@ list() {
   fi
 }
 
+# refresh_usage FETCHED_AT: has Claude Code fetch the usage again, in the background, when
+# its cache is old. /usage is answered without a model request.
+refresh_usage() {
+  local stamp=$DIR/usage-attempt last=0 claude
+  ((USAGE_INTERVAL && EPOCHSECONDS - $1 >= USAGE_INTERVAL)) || return 0
+  # A failing fetch leaves the cache old, so the attempts are spaced out as well.
+  { read -r last <"$stamp"; } 2>/dev/null
+  ((EPOCHSECONDS - last >= USAGE_INTERVAL)) || return 0
+  # The shell that a VM's rows run in may not have the user's PATH.
+  claude=$(command -v claude) || claude=$HOME/.local/bin/claude
+  [[ -x $claude ]] || return 0
+  echo "$EPOCHSECONDS" >"$stamp"
+  # Without hooks the session stays out of the list. The redirections keep the caller
+  # from waiting on the output, and setsid lets it outlive a VM's shell.
+  (cd "$DIR" && exec setsid timeout 60 "$claude" -p /usage --no-session-persistence \
+    --strict-mcp-config --settings '{"disableAllHooks":true}') </dev/null >/dev/null 2>&1 &
+}
+
 # "id<TAB>host pane<TAB>aligned columns<TAB>detail fields", for fzf to show the columns and
-# the detail, and act on the rest.
+# the detail, and act on the rest. The header line's detail field is the plan's usage,
+# which has to come from the machine Claude runs on.
 rows() {
-  local t
+  local t usage
   t=$(table detail)
+  usage=$(jq -r "$USAGE" "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" 2>/dev/null)
+  [[ -z $usage ]] || refresh_usage "${usage##* }"
   paste <(cut -f1,2 <<<"$t") <(cut -f3-9 <<<"$t" | column -t -s $'\t' | highlight) \
-    <(cut -f10- <<<"$t")
+    <(printf '%s\n' "$usage"; tail -n +2 <<<"$t" | cut -f10-)
 }
 
 # Runs a command for at most SECONDS. macOS has no timeout(1).
@@ -359,11 +393,46 @@ wrap() {
   done
 }
 
-# footer FIELDS: the selected session's detail above the help or error line. The height is
-# constant for a terminal size, so that the list does not jump as the selection moves.
+# window LABEL PERCENT RESET BAR: appends one usage window to $usage. A percentage
+# cached before the window's reset says nothing about the current one.
+window() {
+  local label=$1 percent=$2 reset=$3 bar='' i
+  if [[ $reset =~ ^[0-9]+$ ]] && ((reset <= EPOCHSECONDS)); then
+    usage+="  $label --"
+  elif [[ $percent =~ ^[0-9]+$ ]]; then
+    if [[ -n $4 ]]; then
+      for ((i = 0; i < 10; i++)); do
+        if ((i < (percent + 5) / 10)); then bar+=█; else bar+=░; fi
+      done
+      bar+=' '
+    fi
+    usage+="  $label $bar$percent%"
+    [[ $reset =~ ^[0-9]+$ ]] && usage+=" (reset $(stamp "$reset"))"
+  fi
+}
+
+# usage_line COLUMNS: sets $usage from the header line of the rows, or empties it.
+# The values may come from a VM, so only digits reach any arithmetic.
+usage_line() {
+  local line='' p5 r5 p7 r7 at bar=''
+  usage=''
+  { read -r line <"${CCMON_UI_DIR-}/rows"; } 2>/dev/null
+  read -r p5 r5 p7 r7 at <<<"${line##*$'\t'}"
+  [[ $at =~ ^[0-9]+$ ]] || return 0
+  (($1 >= 96)) && bar=1
+  window 5h "$p5" "$r5" "$bar"
+  window Week "$p7" "$r7" "$bar"
+  [[ -z $usage ]] || usage="Usage  $usage  as of $(stamp "$at")"
+}
+
+# footer FIELDS: the selected session's detail above the usage and the help or error line.
+# The height is constant for a terminal size, so that the list does not jump as the
+# selection moves.
 footer() {
-  local height=$((${FZF_LINES:-0} / 2 - 2)) width=$((${FZF_COLUMNS:-80} - 4)) i max rule divider message
+  local height=$((${FZF_LINES:-0} / 2 - 2)) width=$((${FZF_COLUMNS:-80} - 4)) i max rule divider message usage
   local -a fields=() lines=()
+  usage_line "$width"
+  [[ -z $usage ]] || ((height--))
   if ((height > 0)); then
     IFS=$'\t' read -ra fields <<<"${1-}"
     printf -v rule '%*s' "$width" ''
@@ -384,6 +453,7 @@ footer() {
     for ((i = 0; i < height; i++)); do printf '%s\n' "${lines[i]-}"; done | highlight
     printf '%s\n' "${rule// /─}"
   fi
+  [[ -z $usage ]] || printf '%s\n' "$usage"
   message=$(cat "${CCMON_UI_DIR-}/message" 2>/dev/null)
   printf '%s\n' "${message:-$HELP}"
 }
@@ -407,6 +477,14 @@ enter() {
   footer "${3-}"
 }
 
+# Read with bash alone, since the host of a VM has no jq.
+title() {
+  local manifest
+  manifest=$(cat "${CCMON_SELF%/bin/*}/.claude-plugin/plugin.json" 2>/dev/null)
+  [[ $manifest =~ \"version\"[[:space:]]*:[[:space:]]*\"([^\"]+)\" ]]
+  printf 'tmux_cc_monitor%s' "${BASH_REMATCH[1]:+ v${BASH_REMATCH[1]}}"
+}
+
 ui() {
   local tmp show_footer
   tmp=$(mktemp -d) || return
@@ -420,9 +498,9 @@ ui() {
   # The user's fzf defaults could rebind keys or turn the query input back on.
   unset FZF_DEFAULT_OPTS FZF_DEFAULT_OPTS_FILE
   # shellcheck disable=SC2016
-  source_rows | fzf --with-shell 'bash -c' --ansi --no-input --no-sort --layout=reverse --pointer='>' \
+  source_rows | tee "$tmp/rows" | fzf --with-shell 'bash -c' --ansi --no-input --no-sort --layout=reverse --pointer='>' \
     --delimiter=$'\t' --with-nth=3 --id-nth=1 --track --header-lines=1 \
-    --footer="$HELP" \
+    --header="$(title)" --footer="$HELP" \
     --bind 'j:down,k:up,q:abort' \
     --bind "load,focus,resize:$show_footer" \
     --bind 'every(2):bg-transform:"$CCMON_SELF" refresh "$CCMON_UI_DIR/rows"' \
