@@ -6,7 +6,7 @@ tmux で並行して動かしている Claude Code セッションを一覧表�
   tmux_cc_monitor v0.1.0   *Needs Input 1   Waiting 1   Working 1
 ──────────────────────────────────────────────────────────────────────────────
   REPOSITORY       TASK          STATUS        STARTED      UPDATED  TARGET    SUMMARY
-  another-project  code-review   Waiting       11:00        11:05    work:2.1  指摘の 2 件を直しますか？
+  another-project  code-review   Waiting       11:00        11:05    work:2.1  この差分をレビューして
 > game-project     UI layout     Working       12/10 10:20  11:42    work:0.0  レイアウトを調整して
   game-project     Unknown       *Needs Input  10:35        11:40    work:1.0  permission for WebFetch: https://partner.steamgames.com/doc
 
@@ -239,7 +239,7 @@ Claude Code は `vm` で入ったシェルから起動してください。起�
 
 一覧はリポジトリ名の順に並び、同じリポジトリ内は開始日時の古い順です。
 
-SUMMARY は通常、直近のプロンプトの先頭です。`Waiting` の間は、応答の最後の行の末尾を表示します（30 文字、日本語などを含む場合は 15 文字まで）。回答や確認を求められているかを、一覧で判断できます。
+SUMMARY は直近のプロンプトの先頭です。
 
 `*Needs Input` の間は、SUMMARY にプロンプトの代わりに待っている内容を表示します。
 

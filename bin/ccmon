@@ -80,17 +80,6 @@ def blocks: .message.content | if type == "array" then .[] else empty end;
   ] | map(flat)
 | [.[0][0:300], .[1][-1000:]] + (.[2:] | map(.[0:300])) | join("\u001f")'
 
-# A reply asks something of the user at its end. Kept short, and shorter for wide
-# characters, because fzf cuts a row on the right.
-# shellcheck disable=SC2016
-LAST_LINE='
-[inputs | fromjson? | objects | select(.type == "assistant" and .isSidechain != true)
- | .message.content | arrays | .[] | select(.type == "text") | .text] | last // empty
-| [splits("\n") | select(test("^[[:space:]]*(```.*)?$") | not)] | last // empty
-| gsub("[[:space:][:cntrl:]]+"; " ") | sub("^ "; "") | sub(" $"; "")
-| (if test("[^ -~]") then 15 else 30 end) as $keep
-| if length > $keep then "..." + .[-$keep:] else . end'
-
 # Claude Code's own cache of the plan's usage, an internal format:
 # "5h% 5h-reset 7d% 7d-reset fetched-at", with - for a missing value.
 USAGE='
@@ -161,7 +150,7 @@ claude_alive() {
 
 collect() {
   local file now id base status waits seen ended started pid start socket pane transcript repo task summary host
-  local target alive marker text last i
+  local target alive marker text i
   local -a suspects=() before=()
   now=${EPOCHSECONDS}
   for file in "$DIR"/sessions/*.json; do
@@ -210,9 +199,6 @@ collect() {
       else
         summary=$waits
       fi
-    elif [[ $status == waiting && -r $transcript ]]; then
-      last=$(tail -n 200 "$transcript" | jq -Rnr "$LAST_LINE" 2>/dev/null)
-      summary=${last:-$summary}
     fi
 
     row "$started" "$id" "$ended" "$repo" "$task" "$status" "$target" "$host" "$summary"
