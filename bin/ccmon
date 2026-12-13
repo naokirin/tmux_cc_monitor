@@ -41,13 +41,13 @@ def waits:
 '
 
 FIELDS=$WAITS'
-[ .session_id, .base_status, .status, (.last_event_at | tostring),
+[ .session_id, .base_status, .status, waits, (.last_event_at | tostring),
   (.ended_at // .last_event_at | floor), (.started_at | floor),
   (.claude_pid // ""), (.claude_start // ""),
   (.tmux_socket // ""), (.tmux_pane // ""), (.transcript_path // ""),
   (.repository // "Unknown" | one_line),
   (.task_name // .session_title // "Unknown" | one_line),
-  (if .status == "needs_input" then waits else .summary // "" | one_line end), (.host_pane // "")
+  (.summary // "" | one_line), (.host_pane // "")
 ] | map(tostring) | join("\u001f")'
 
 DETAIL_STATE=$WAITS'
@@ -107,6 +107,12 @@ without_notices() {
   awk 'NR > 1 && !/^──────────/ { print prev } { prev = $0 } END { print prev }' <<<"$1"
 }
 
+# No hook fires when a permission is approved, so only the screen can tell. Only its
+# last lines count, because the dialog may quote these words from the command.
+footer_says_working() {
+  [[ $(screen "$1" "$2" | grep -v '^[[:space:]]*$' | tail -n 3) == *'esc to interrupt'* ]]
+}
+
 row() {
   printf '%s\x1f' "${@:1:$#-1}"
   printf '%s\n' "${!#}"
@@ -142,12 +148,12 @@ claude_alive() {
 }
 
 collect() {
-  local file now id base status seen ended started pid start socket pane transcript repo task summary host
+  local file now id base status waits seen ended started pid start socket pane transcript repo task summary host
   local target alive marker text i
   local -a suspects=() before=()
   now=${EPOCHSECONDS}
   for file in "$DIR"/sessions/*.json; do
-    IFS=$'\x1f' read -r id base status seen ended started pid start socket pane transcript repo task summary host \
+    IFS=$'\x1f' read -r id base status waits seen ended started pid start socket pane transcript repo task summary host \
       < <(jq -r "$FIELDS" "$file" 2>/dev/null) || continue
 
     if [[ $base == ended ]]; then
@@ -169,7 +175,7 @@ collect() {
       marker=$(tail -n 50 "$transcript" | jq -Rnr "$INTERRUPTED" 2>/dev/null)
       if [[ -n $marker ]] && jq -en "$marker > $seen" >/dev/null; then
         update "$id" "$INTERRUPT" --argjson seen "$seen"
-        IFS=$'\x1f' read -r id base status _ _ _ _ _ _ _ _ _ _ summary _ < <(jq -r "$FIELDS" "$file")
+        IFS=$'\x1f' read -r id base status waits _ < <(jq -r "$FIELDS" "$file")
       fi
     fi
 
@@ -181,6 +187,15 @@ collect() {
         before+=("$text")
         suspects+=("$(row "$id" "$seen" "$ended" "$started" "$pane" "$socket" "$repo" "$task" "$target" "$host" "$summary")")
         continue
+      fi
+    fi
+
+    if [[ $status == needs_input ]]; then
+      # The state file keeps the wait, so that a misread lasts only until the next refresh.
+      if [[ $target != - ]] && footer_says_working "$socket" "$pane"; then
+        status=working
+      else
+        summary=$waits
       fi
     fi
 
@@ -239,6 +254,8 @@ detail() {
     < <(jq -r "$DETAIL_STATE" "$DIR/sessions/$1.json" 2>/dev/null) || return 0
   [[ -r $transcript ]] && IFS=$'\x1f' read -r prompt reply tool model context mode branch title \
     < <(tail -n 200 "$transcript" | jq -Rnr "$DETAIL_TRANSCRIPT" 2>/dev/null)
+  # An approved permission stays in the state file until the tool finishes.
+  [[ $2 == *'Needs Input' ]] || waits=
   field Title "$title"
   field Status "$2${waits:+ - $waits}"
   field Branch "$branch"

@@ -206,3 +206,19 @@ transcript() {
   [[ "$(row a)" == *"permission for Bash: remove the logs"* ]]
   [[ "$(row a)" != *"the prompt"* ]]
 }
+
+waiting='{"status": "needs_input", "summary": "the prompt",
+  "pending": [{"agent": "", "tool": "Bash", "what": "run the tests"}]}'
+
+@test "a permission approved on screen shows as working while the tool runs" {
+  pane $'running\n  manual mode on · esc to interrupt'
+  session a "$(in_pane | jq -c ". + $waiting")"
+  [[ "$(row a)" =~ \ Working\ .*the\ prompt ]]
+  [ "$(field a .status)" = needs_input ]
+}
+
+@test "the words quoted above an open dialog do not count as working" {
+  pane $'grep "esc to interrupt"\nDo you want to proceed?\n 1. Yes\n 2. No\n esc to cancel'
+  session a "$(in_pane | jq -c ". + $waiting")"
+  [[ "$(row a)" == *"*Needs Input"*"permission for Bash: run the tests"* ]]
+}
