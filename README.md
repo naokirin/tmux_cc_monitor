@@ -7,7 +7,7 @@ tmux で並行して動かしている Claude Code セッションを一覧表�
   REPOSITORY       TASK          STATUS        STARTED      UPDATED  TARGET    SUMMARY
   another-project  code-review   Waiting       11:00        11:05    work:2.1  この差分をレビューして
 > game-project     UI layout     Working       12/10 10:20  11:42    work:0.0  レイアウトを調整して
-  game-project     Unknown       *Needs Input  10:35        11:40    work:1.0  Steam API を調べて
+  game-project     Unknown       *Needs Input  10:35        11:40    work:1.0  permission for WebFetch: https://partner.steamgames.com/doc
 
 ──────────────────────────────────────────────────────────────────────────────
   Title    UI のレイアウト調整
@@ -238,6 +238,16 @@ Claude Code は `vm` で入ったシェルから起動してください。起�
 
 一覧はリポジトリ名の順に並び、同じリポジトリ内は開始日時の古い順です。
 
+`*Needs Input` の間は、SUMMARY にプロンプトの代わりに待っている内容を表示します。
+
+| 待ち | 表示する内容 |
+|---|---|
+| 権限確認（Bash など） | ツール名と、Claude が書いた実行目的の説明（`description`）。説明がなければツール名だけ |
+| 権限確認（ファイル、URL） | ツール名と、ファイルのパスか、クエリを除いた URL |
+| 質問 | 最初の質問文 |
+| プラン承認 | プランの最初の行 |
+| MCP の入力 | サーバーからのメッセージ |
+
 STARTED は開始日時、UPDATED はメインの agent の最後のイベント日時です。当日は時刻だけを表示します。
 
 `ccmon ui` の下半分には、選択中のセッションの詳細を表示します。取得できない項目は省略します。
@@ -245,7 +255,7 @@ STARTED は開始日時、UPDATED はメインの agent の最後のイベント
 | 項目 | 内容 |
 |---|---|
 | Title | Claude Code が付けた会話のタイトル |
-| Status | 状態と、待っている内容（権限確認の対象ツール、質問、プラン承認など） |
+| Status | 状態と、待っている内容（下記） |
 | Branch、Dir | git のブランチと作業ディレクトリ |
 | Prompt | 直近のプロンプトの先頭 |
 | Tool | 最後に呼び出したツールと、その入力の先頭 |
@@ -291,13 +301,14 @@ TASK は `ccmon name` で付けた名前、`claude --name` か `/rename` の名�
 `~/.local/state/agent-monitor/`（所有者だけが読めます）に、セッションごとの JSON を保存します。
 
 - 直近のプロンプトの先頭 60 文字
+- 入力待ちの間は、待っている内容の先頭 60 文字（[表示する内容](#使い方)）
 - セッション名と、`ccmon name` で付けた名前
 - 作業ディレクトリ、リポジトリ名、transcript と hook のパス
 - tmux の pane とソケット、Claude のプロセス ID
 
 Plan の使用率は `.claude.json` から表示のたびに読み、状態ファイルには保存しません。
 
-プロンプトの全文と、ツールの入出力は状態ファイルに保存しません。`ccmon ui` は詳細表示のために、transcript から読んだプロンプト、応答、ツール入力の先頭 300 文字までを、終了するまで一時ディレクトリ（所有者だけが読めます）に置きます。`--vm` の場合は Mac の一時ディレクトリです。保存先は環境変数 `AGENT_MONITOR_STATE_DIR` で変えられます。この場合は、Claude Code と `ccmon` の両方に設定してください。
+プロンプトの全文、実行するコマンド、ツールの出力は状態ファイルに保存しません。`ccmon ui` は詳細表示のために、transcript から読んだプロンプト、応答、ツール入力の先頭 300 文字までを、終了するまで一時ディレクトリ（所有者だけが読めます）に置きます。`--vm` の場合は Mac の一時ディレクトリです。保存先は環境変数 `AGENT_MONITOR_STATE_DIR` で変えられます。この場合は、Claude Code と `ccmon` の両方に設定してください。
 
 ## 更新
 

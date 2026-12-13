@@ -199,3 +199,10 @@ transcript() {
   ' _ "$(session a; echo "$SESSIONS/a.json")" "$CCMON"
   [ "$(field a .task_name)" = 'from inside' ]
 }
+
+@test "a session waiting on the user shows what it waits for instead of the prompt" {
+  session a '{"status": "needs_input", "summary": "the prompt",
+    "pending": [{"agent": "", "tool": "Bash", "what": "remove the logs"}]}'
+  [[ "$(row a)" == *"permission for Bash: remove the logs"* ]]
+  [[ "$(row a)" != *"the prompt"* ]]
+}

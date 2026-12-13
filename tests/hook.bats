@@ -155,3 +155,34 @@ sub() { printf '{"agent_id":"%s","tool_name":"%s"}' "$1" "$2"; }
   CCMON_HOST_PANE='x;y' send SessionStart '{"source":"resume"}'
   [ "$(field '.host_pane // "none"')" = none ]
 }
+
+@test "records what a permission waits for, but not the command" {
+  send PermissionRequest '{"tool_name":"Bash","tool_input":{"command":"curl -H secret","description":"fetch the list"}}'
+  [ "$(field '.pending[0].what')" = 'fetch the list' ]
+  ! grep -q secret "$STATE"
+  send PostToolUse '{"tool_name":"Bash"}'
+  send PermissionRequest '{"tool_name":"Bash","tool_input":{"command":"curl -H secret"}}'
+  [ "$(field '.pending[0] | has("what")')" = false ]
+  ! grep -q secret "$STATE"
+}
+
+@test "records the file relative to cwd, and the URL without its query" {
+  send PermissionRequest "$(jq -nc --arg f "$BATS_TEST_TMPDIR/src/a.sh" '{tool_name: "Edit", tool_input: {file_path: $f}}')"
+  [ "$(field '.pending[0].what')" = src/a.sh ]
+  send PostToolUse '{"tool_name":"Edit"}'
+  send PermissionRequest '{"tool_name":"WebFetch","tool_input":{"url":"https://u:pw@example.com/p?token=x"}}'
+  [ "$(field '.pending[0].what')" = https://example.com/p ]
+}
+
+@test "records the question, the plan's title and the MCP message" {
+  local q='{"tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"which one?"}]}}'
+  send PreToolUse "$q"
+  send PermissionRequest "$q"
+  [ "$(field '[.pending[].what] | join(",")')" = 'which one?' ]
+  send PostToolUse '{"tool_name":"AskUserQuestion"}'
+  send PreToolUse '{"tool_name":"ExitPlanMode","tool_input":{"plan":"\n## Add the column\n\nsteps"}}'
+  [ "$(field '.pending[0].what')" = 'Add the column' ]
+  send PostToolUse '{"tool_name":"ExitPlanMode"}'
+  send Notification '{"notification_type":"elicitation_dialog","message":"server wants a name"}'
+  [ "$(field '.pending[0].what')" = 'server wants a name' ]
+}

@@ -29,25 +29,31 @@ IDLE='if .last_event_at == $seen then .base_status = "idle" else . end'
 # shellcheck disable=SC2016
 INTERRUPT='if .last_event_at == $seen then .base_status = "waiting" | .pending |= map(select(.agent != "")) else . end'
 
-FIELDS='
+# shellcheck disable=SC2016
+WAITS='
 def one_line: gsub("[[:space:][:cntrl:]]+"; " ");
+def waits:
+  [ .pending[]?
+    | ({AskUserQuestion: "question", ExitPlanMode: "plan approval", elicitation: "MCP input"}[.tool]
+       // "permission for \(.tool)")
+      + (if .agent == "" then "" else " (subagent)" end)
+      + (if .what then ": \(.what)" else "" end) ] | join(", ") | one_line;
+'
+
+FIELDS=$WAITS'
 [ .session_id, .base_status, .status, (.last_event_at | tostring),
   (.ended_at // .last_event_at | floor), (.started_at | floor),
   (.claude_pid // ""), (.claude_start // ""),
   (.tmux_socket // ""), (.tmux_pane // ""), (.transcript_path // ""),
   (.repository // "Unknown" | one_line),
   (.task_name // .session_title // "Unknown" | one_line),
-  (.summary // "" | one_line), (.host_pane // "")
+  (if .status == "needs_input" then waits else .summary // "" | one_line end), (.host_pane // "")
 ] | map(tostring) | join("\u001f")'
 
-DETAIL_STATE='
-def one_line: gsub("[[:space:][:cntrl:]]+"; " ");
+DETAIL_STATE=$WAITS'
 [ (.cwd // "" | one_line), (.transcript_path // ""), (.claude_pid // ""),
   (.started_at | floor), (.last_event_at | floor),
-  ([ .pending[]?
-     | ({AskUserQuestion: "question", ExitPlanMode: "plan approval", elicitation: "MCP input"}[.tool]
-        // "permission for \(.tool)")
-       + (if .agent == "" then "" else " (subagent)" end) ] | join(", ") | one_line),
+  waits,
   (.summary // "" | one_line)
 ] | map(tostring) | join("\u001f")'
 
@@ -163,7 +169,7 @@ collect() {
       marker=$(tail -n 50 "$transcript" | jq -Rnr "$INTERRUPTED" 2>/dev/null)
       if [[ -n $marker ]] && jq -en "$marker > $seen" >/dev/null; then
         update "$id" "$INTERRUPT" --argjson seen "$seen"
-        IFS=$'\x1f' read -r id base status _ < <(jq -r "$FIELDS" "$file")
+        IFS=$'\x1f' read -r id base status _ _ _ _ _ _ _ _ _ _ summary _ < <(jq -r "$FIELDS" "$file")
       fi
     fi
 

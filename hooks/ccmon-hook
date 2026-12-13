@@ -7,6 +7,15 @@ umask 077
 # shellcheck disable=SC2016
 TRANSITION='
 def one_line: gsub("[[:space:][:cntrl:]]+"; " ") | sub("^ "; "") | sub(" $"; "");
+# Never the command itself: it can carry credentials, and the state file outlives the session.
+def what($in):
+  ($in.cwd // "") as $cwd | ($in.tool_input // {})
+  | .description // .questions[0]?.question
+    // (.plan | strings | [splits("\n") | select(test("[^#[:space:]]"))][0] // null | strings | sub("^#+ *"; ""))
+    // (.file_path | strings | ltrimstr($cwd + "/"))
+    // (.url | strings | sub("[?#].*"; "") | sub("//[^/]*@"; "//"))
+    // $in.message // ""
+  | tostring | one_line | .[0:60];
 
 . as $in
 | now as $now
@@ -25,7 +34,10 @@ def one_line: gsub("[[:space:][:cntrl:]]+"; " ") | sub("^ "; "") | sub(" $"; "")
     started_at: $now, last_event_at: $now
   })
 | if .ended_by == "probe" then .base_status = "working" else . end
-| def wait_for($t): .pending = (.pending + [{agent: $agent, tool: $t}] | unique);
+| def wait_for($t):
+    what($in) as $w
+    | .pending = (.pending | map(select(.agent != $agent or .tool != $t))
+                  + [{agent: $agent, tool: $t} + if $w == "" then {} else {what: $w} end]);
   def clear_main: .pending |= map(select(.agent != ""));
 
   if $event == "SessionStart" then
