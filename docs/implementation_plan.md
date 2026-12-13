@@ -52,7 +52,7 @@ transcript の時刻は小数秒付きで、jq の `fromdateiso8601` に渡す�
 ## Task Name と Summary
 
 - Task Name: `ccmon name` で付けた名前、次に `session_title`（`--name` / `/rename`）、どちらもなければ Unknown。
-- Summary: 直近プロンプトの先頭 60 文字程度だけを保存する。システムが自動で送る通知は除く。Needs Input の間の一覧では、待っている内容を代わりに表示する。
+- Summary: 直近プロンプトの先頭 60 文字程度だけを保存する。システムが自動で送る通知は除く。Needs Input の間の一覧では待っている内容を、Waiting の間は transcript から読んだ応答の最後の行を、代わりに表示する。応答は状態ファイルに保存しない。
 
 ## Hook の制約
 

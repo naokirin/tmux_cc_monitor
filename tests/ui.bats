@@ -155,6 +155,26 @@ key() { t send-keys -t "$UI" "$1"; }
   wait_screen 'Dir */moved'
 }
 
+@test "a long reply keeps its end in the lower pane" {
+  jq -nc --arg text "HEAD-MARK $(printf 'word %.0s' {1..300}) END?" \
+    '{type: "assistant", message: {content: [{type: "text", text: $text}]}}' >"$BATS_TEST_TMPDIR/t.jsonl"
+  jq -c --arg t "$BATS_TEST_TMPDIR/t.jsonl" '.transcript_path = $t' \
+    "$SESSIONS/a.json" >"$SESSIONS/a.t" && mv "$SESSIONS/a.t" "$SESSIONS/a.json"
+  tmux -S "$OUTER" resize-window -x 120 -y 40
+  wait_screen 'Reply *\.\.\.'
+  wait_screen 'END?'
+  [[ "$(screen)" != *HEAD-MARK* ]]
+}
+
+@test "the end of a waiting reply fits in a row of 120 columns" {
+  jq -nc '{type: "assistant", message: {content: [{type: "text",
+    text: "テストはすべて通り、ドキュメントも更新しました。この差分をコミットしますか？"}]}}' >"$BATS_TEST_TMPDIR/t.jsonl"
+  jq -c --arg t "$BATS_TEST_TMPDIR/t.jsonl" '.transcript_path = $t | .task_name = "画面の調整"' \
+    "$SESSIONS/a.json" >"$SESSIONS/a.t" && mv "$SESSIONS/a.t" "$SESSIONS/a.json"
+  key r
+  wait_screen '^> repo-a.*コミットしますか？'
+}
+
 # usage FIVE_HOUR_RESET: writes Claude Code's usage cache.
 usage() {
   jq -nc --arg reset "$1" --argjson at "$(date +%s)" '{cachedUsageUtilization: {fetchedAtMs: ($at * 1000),

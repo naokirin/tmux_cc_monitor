@@ -222,3 +222,13 @@ waiting='{"status": "needs_input", "summary": "the prompt",
   session a "$(in_pane | jq -c ". + $waiting")"
   [[ "$(row a)" == *"*Needs Input"*"permission for Bash: run the tests"* ]]
 }
+
+@test "a waiting session shows the end of its last reply" {
+  jq -nc '{type: "assistant", message: {content: [{type: "text",
+    text: "done.\n\nI changed a lot of things in many files. Should I commit this?\n```\n"}]}},
+    {type: "assistant", isSidechain: true, message: {content: [{type: "text", text: "subagent"}]}}' \
+    >"$BATS_TEST_TMPDIR/t.jsonl"
+  session a "$(jq -nc --arg t "$BATS_TEST_TMPDIR/t.jsonl" \
+    '{base_status: "waiting", status: "waiting", summary: "the prompt", transcript_path: $t}')"
+  [[ "$(row a)" == *"...y files. Should I commit this?" ]]
+}

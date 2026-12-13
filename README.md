@@ -5,7 +5,7 @@ tmux で並行して動かしている Claude Code セッションを一覧表�
 ```text
   tmux_cc_monitor v0.1.0
   REPOSITORY       TASK          STATUS        STARTED      UPDATED  TARGET    SUMMARY
-  another-project  code-review   Waiting       11:00        11:05    work:2.1  この差分をレビューして
+  another-project  code-review   Waiting       11:00        11:05    work:2.1  指摘の 2 件を直しますか？
 > game-project     UI layout     Working       12/10 10:20  11:42    work:0.0  レイアウトを調整して
   game-project     Unknown       *Needs Input  10:35        11:40    work:1.0  permission for WebFetch: https://partner.steamgames.com/doc
 
@@ -238,6 +238,8 @@ Claude Code は `vm` で入ったシェルから起動してください。起�
 
 一覧はリポジトリ名の順に並び、同じリポジトリ内は開始日時の古い順です。
 
+SUMMARY は通常、直近のプロンプトの先頭です。`Waiting` の間は、応答の最後の行の末尾を表示します（30 文字、日本語などを含む場合は 15 文字まで）。回答や確認を求められているかを、一覧で判断できます。
+
 `*Needs Input` の間は、SUMMARY にプロンプトの代わりに待っている内容を表示します。
 
 権限確認を承認した瞬間に発火する hook はありません。そのため `ccmon` は pane の末尾 3 行を読み、`esc to interrupt` があれば承認済みとみなして Working を表示します。次の場合は、ツールが終わるまで `*Needs Input` のままです。
@@ -255,7 +257,7 @@ Claude Code は `vm` で入ったシェルから起動してください。起�
 
 STARTED は開始日時、UPDATED はメインの agent の最後のイベント日時です。当日は時刻だけを表示します。
 
-`ccmon ui` の下半分には、選択中のセッションの詳細を表示します。取得できない項目は省略します。
+`ccmon ui` の下側（画面の約 6 割）には、選択中のセッションの詳細を表示します。取得できない項目は省略します。
 
 | 項目 | 内容 |
 |---|---|
@@ -264,12 +266,12 @@ STARTED は開始日時、UPDATED はメインの agent の最後のイベント
 | Branch、Dir | git のブランチと作業ディレクトリ |
 | Prompt | 直近のプロンプトの先頭 |
 | Tool | 最後に呼び出したツールと、その入力の先頭 |
-| Reply | 直近の応答の先頭 |
+| Reply | 直近の応答の末尾（最大 1000 文字、8 行） |
 | Model | モデル、直近の応答時点のコンテキスト量、permission mode |
 | Session | セッション ID、プロセス ID、pane |
 | Time | 開始・更新日時と経過時間 |
 
-Title、Tool、Reply、Model、Branch と全文に近い Prompt は、表示のたびに transcript の末尾 200 行から読みます。transcript の形式は Claude Code の内部仕様なので、更新で表示されなくなる可能性があります。項目が収まらない場合は長い値の行数を減らし、それでも収まらなければ下の項目から切り捨てます。
+Title、Tool、Reply、Model、Branch と全文に近い Prompt は、表示のたびに transcript の末尾 200 行から読みます。transcript の形式は Claude Code の内部仕様なので、更新で表示されなくなる可能性があります。項目が収まらない場合は、Reply 以外の長い値、Reply の順に行数を減らし、それでも収まらなければ下の項目から切り捨てます。
 
 `ccmon ui` の上部にはツール名と `.claude-plugin/plugin.json` のバージョンを、下部には Plan の使用率（5 時間枠と 1 週間枠）とリセット日時を表示します。
 
@@ -313,7 +315,7 @@ TASK は `ccmon name` で付けた名前、`claude --name` か `/rename` の名�
 
 Plan の使用率は `.claude.json` から表示のたびに読み、状態ファイルには保存しません。
 
-プロンプトの全文、実行するコマンド、ツールの出力は状態ファイルに保存しません。`ccmon ui` は詳細表示のために、transcript から読んだプロンプト、応答、ツール入力の先頭 300 文字までを、終了するまで一時ディレクトリ（所有者だけが読めます）に置きます。`--vm` の場合は Mac の一時ディレクトリです。保存先は環境変数 `AGENT_MONITOR_STATE_DIR` で変えられます。この場合は、Claude Code と `ccmon` の両方に設定してください。
+プロンプトの全文、実行するコマンド、ツールの出力は状態ファイルに保存しません。`ccmon ui` は詳細表示のために、transcript から読んだプロンプトとツール入力の先頭 300 文字、応答の末尾 1000 文字までを、終了するまで一時ディレクトリ（所有者だけが読めます）に置きます。`--vm` の場合は Mac の一時ディレクトリです。保存先は環境変数 `AGENT_MONITOR_STATE_DIR` で変えられます。この場合は、Claude Code と `ccmon` の両方に設定してください。
 
 ## 更新
 
