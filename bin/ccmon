@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: ccmon ui [--vm LIMA_INSTANCE]
+# Usage: ccmon ui [--popup] [--vm LIMA_INSTANCE]
 #        ccmon list
 #        ccmon name [-t %PANE | -t SESSION_ID] NAME
 #        ccmon jump %PANE | SESSION_ID
@@ -525,15 +525,21 @@ jump_host() {
 }
 
 # Prints the ui's footer after jumping to the session whose id and host pane are given.
+# Prints the fzf action that follows the jump.
 enter() {
   local error
   if [[ -n ${CCMON_VM-} ]]; then
     error=$(jump_host "${2-}" 2>&1)
   else
     error=$(jump "${1-}" 2>&1)
-  fi && error=
+  fi && {
+    # A popup covers the pane it jumped to until it closes.
+    [[ -n ${CCMON_POPUP-} ]] && { echo abort; return; }
+    error=
+  }
   printf '%s\n' ${error:+"$error"} "$HELP" >"$CCMON_UI_DIR/message"
-  footer "${3-}"
+  # shellcheck disable=SC2016
+  echo 'transform-footer:"$CCMON_SELF" footer {4..}'
 }
 
 # Read with bash alone, since the host of a VM has no jq.
@@ -563,7 +569,7 @@ ui() {
   trap "rm -rf $(printf '%q' "$tmp")" EXIT
   # The bindings reach these through the environment, so no path has to be quoted into them.
   CCMON_SELF=$(readlink -f "${BASH_SOURCE[0]}")
-  export CCMON_SELF CCMON_UI_DIR=$tmp CCMON_VM=${1-}
+  export CCMON_SELF CCMON_UI_DIR=$tmp CCMON_VM=${1-} CCMON_POPUP=${2-}
   # shellcheck disable=SC2016
   show_footer='transform-footer:"$CCMON_SELF" footer {4..}'
   # The user's fzf defaults could rebind keys or turn the query input back on.
@@ -577,8 +583,8 @@ ui() {
     --bind 'load:+transform-header:"$CCMON_SELF" header' \
     --bind 'every(2):bg-transform:"$CCMON_SELF" refresh "$CCMON_UI_DIR/rows"' \
     --bind 'r:bg-transform:"$CCMON_SELF" refresh "$CCMON_UI_DIR/rows"' \
-    --bind 'enter:transform-footer:"$CCMON_SELF" enter {1} {2} {4..}' \
-    --bind 'double-click:transform-footer:"$CCMON_SELF" enter {1} {2} {4..}'
+    --bind 'enter:transform:"$CCMON_SELF" enter {1} {2}' \
+    --bind 'double-click:transform:"$CCMON_SELF" enter {1} {2}'
   # 130 is fzf's status for quitting without a selection.
   [[ $? -eq 130 ]]
 }
@@ -646,12 +652,15 @@ name() {
 [[ ${1-} == ui && ${2-} == --vm || -n ${CCMON_VM-} ]] || mkdir -p "$DIR/sessions" "$DIR/locks" || exit
 case ${1-} in
   ui)
-    if [[ $# -eq 1 ]]; then
-      ui
-    elif [[ $# -eq 3 && $2 == --vm && -n $3 ]]; then
-      ui "$3"
+    shift
+    popup=
+    [[ ${1-} == --popup ]] && { popup=1; shift; }
+    if [[ $# -eq 0 ]]; then
+      ui '' "$popup"
+    elif [[ $# -eq 2 && $1 == --vm && -n $2 ]]; then
+      ui "$2" "$popup"
     else
-      echo 'usage: ccmon ui [--vm LIMA_INSTANCE]' >&2
+      echo 'usage: ccmon ui [--popup] [--vm LIMA_INSTANCE]' >&2
       exit 2
     fi
     ;;
@@ -661,7 +670,7 @@ case ${1-} in
   refresh) refresh "$2" ;;
   footer) footer "${2-}" ;;
   header) header ;;
-  enter) TMUX=${TMUX-} enter "${2-}" "${3-}" "${4-}" ;;
+  enter) TMUX=${TMUX-} enter "${2-}" "${3-}" ;;
   name) shift; TMUX=${TMUX-} name "$@" ;;
   jump) shift; TMUX=${TMUX-} jump "$@" ;;
   *) echo 'usage: ccmon ui | ccmon list | ccmon name [-t TARGET] NAME | ccmon jump TARGET' >&2; exit 2 ;;

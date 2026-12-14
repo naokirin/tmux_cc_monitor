@@ -128,6 +128,21 @@ key() { t send-keys -t "$UI" "$1"; }
   screen | grep -q REPOSITORY
 }
 
+@test "with --popup the ui closes after a jump, but not after a failed one" {
+  t new-window -d -t mon -n popup -e AGENT_MONITOR_STATE_DIR="$AGENT_MONITOR_STATE_DIR" \
+    -e CLAUDE_CONFIG_DIR="$CLAUDE_CONFIG_DIR" "$CCMON ui --popup; echo CLOSED; sleep 120"
+  t select-window -t mon:popup
+  UI=$(t list-panes -t mon:popup -F '#{pane_id}')
+  wait_screen 'repo-a'
+  jq -c '.tmux_pane = ""' "$SESSIONS/a.json" >"$SESSIONS/a.t" && mv "$SESSIONS/a.t" "$SESSIONS/a.json"
+  key Enter
+  wait_screen 'was not started in tmux'
+  [[ "$(screen)" != *CLOSED* ]]
+  jq -c --arg p "$TARGET" '.tmux_pane = $p' "$SESSIONS/a.json" >"$SESSIONS/a.t" && mv "$SESSIONS/a.t" "$SESSIONS/a.json"
+  key Enter
+  wait_screen CLOSED
+}
+
 @test "a failed jump shows why" {
   jq -c '.tmux_pane = ""' "$SESSIONS/a.json" >"$SESSIONS/a.t" && mv "$SESSIONS/a.t" "$SESSIONS/a.json"
   key Enter

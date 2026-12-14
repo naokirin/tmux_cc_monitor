@@ -222,6 +222,7 @@ Claude Code は `vm` で入ったシェルから起動してください。起�
 | コマンド | 内容 |
 |---|---|
 | `ccmon ui` | 対話的な一覧。2 秒ごとに更新します |
+| `ccmon ui --popup` | 同じ一覧で、pane に移動すると終了します（[popup で呼び出す](#popup-で呼び出す)） |
 | `ccmon ui --vm 名前` | Lima の VM のセッションを一覧表示し、ホストの tmux の pane に移動します |
 | `ccmon list` | 一覧を 1 回だけ表示します |
 | `ccmon name 名前` | 実行元の Claude Code か、現在の pane のセッションに名前を付けます |
@@ -283,6 +284,16 @@ Title、Tool、Reply、Model と全文に近い Prompt は、表示のたびに 
 - キャッシュがない場合は、行ごと表示しません。
 - 幅が狭い場合はバーを省きます。
 - `--vm` の場合は VM の値を表示します。
+
+### popup で呼び出す
+
+tmux の popup（3.2 以降の `display-popup`）は、今の画面の上に重ねて表示する一時的な小窓です。`~/.tmux.conf` に次の行を書くと、`prefix` + `C-g` で一覧を開けます。
+
+```tmux
+bind C-g display-popup -EE -w 90% -h 90% '~/.local/bin/ccmon ui --popup'
+```
+
+pane を選んで Enter を押すと、移動して popup を閉じます。移動せずに閉じる場合は `q` です。起動に失敗した場合は、エラーを読めるように popup が残ります（`Esc` で閉じます）。`--vm` と併用する場合は `ccmon ui --popup --vm 名前` の順で指定します。
 
 ### 使用率の自動更新
 
