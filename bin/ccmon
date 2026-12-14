@@ -394,6 +394,7 @@ vm_rows() {
   out=$(mktemp) || return
   host_working_panes
   # limactl would otherwise read the keystrokes meant for fzf.
+  # shellcheck disable=SC2016
   if run_limited "$VM_TIMEOUT" limactl shell --workdir / "$CCMON_VM" \
     sh -c 'NO_COLOR=1 CCMON_WORKING_PANES="$1" "$HOME/.local/bin/ccmon" rows' sh "$working" \
     </dev/null >"$out"; then

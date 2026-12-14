@@ -369,4 +369,6 @@ bats tests
 shellcheck bin/ccmon hooks/ccmon-hook
 ```
 
+`main` への push と pull request では、GitHub Actions（`.github/workflows/test.yml`）が同じ 2 つを実行します。
+
 設計の経緯と検証結果は [docs/implementation_plan.md](docs/implementation_plan.md) にあります。
