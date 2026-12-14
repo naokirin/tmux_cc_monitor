@@ -18,7 +18,7 @@ VM_TIMEOUT=5
 # Seconds between refreshes of the plan's usage. 0 turns them off.
 USAGE_INTERVAL=${CCMON_USAGE_INTERVAL:-300}
 [[ $USAGE_INTERVAL =~ ^[0-9]+$ ]] || USAGE_INTERVAL=300
-HELP='j/k: select  enter: jump  r: refresh  q: quit'
+HELP='j/k: select  enter: jump  p: reply  r: refresh  q: quit'
 
 SET_STATUS='.status = (if .base_status != "ended" and (.pending | length) > 0 then "needs_input" else .base_status end)'
 # shellcheck disable=SC2016
@@ -562,6 +562,113 @@ header() {
   highlight <<<"$line"
 }
 
+# The mark of a running tool blinks, even under the dialog that asks to run it.
+steady() {
+  without_notices "$1" | sed -E 's/^(●|⏺)/ /'
+}
+
+# Waits for a key, so that the message is not lost when fzf redraws.
+pause() {
+  local key
+  printf '\n%s\n(press any key)' "$1"
+  IFS= read -rsn1 key
+}
+
+drain() {
+  local key
+  while IFS= read -rsn1 -t 0.05 key; do :; done
+}
+
+# reply ID HOST_PANE ROW: shows the session's pane and sends it a few keys, so that a
+# dialog can be answered from the ui. The pane stays the same until q.
+reply() {
+  local ref=$1 host=$2 row=$3 id='' socket='' pane='' target shown colored key rest send choice note='' saved status done=
+  local -a tm=(tmux)
+  if [[ -n ${CCMON_VM-} ]]; then
+    [[ $host =~ ^%[0-9]+$ && -n $TMUX ]] || { pause 'ccmon: no host pane recorded for this session'; return; }
+    pane=$host
+  else
+    find_session "$ref" 2>/dev/null && [[ -n $socket && -n $pane ]] ||
+      { pause 'ccmon: this session has no tmux pane'; return; }
+    tm=(tmux -S "$socket")
+  fi
+  target=$pane
+  saved=$(stty -g)
+  stty -echo -icanon
+  trap 'done=1' INT
+  # No autowrap: a pane wider than this screen would push its own lines out of view.
+  printf '\e[?7l\e[?25l'
+  while [[ -z $done ]]; do
+    shown=$("${tm[@]}" capture-pane -p -t "$target" 2>/dev/null) || { pause 'ccmon: the pane is gone'; break; }
+    colored=$("${tm[@]}" capture-pane -e -p -t "$target" 2>/dev/null)
+    printf '\e[H\e[2J%s\n1-9 Enter Esc arrows Tab Space: send  q: back  %s\n\n' "$row" "$note"
+    printf '%s\e[0m' "$(tail -n $((${FZF_LINES:-24} - 4)) <<<"$colored")"
+
+    IFS= read -rsn1 -d '' -t 1 key
+    status=$?
+    # Above 128 is the timeout, which only redraws.
+    ((status > 128)) && continue
+    ((status)) && break
+    note=
+    case $key in
+      q) break ;;
+      [1-9]) send=$key ;;
+      $'\r' | $'\n') send=Enter ;;
+      $'\t') send=Tab ;;
+      ' ') send=Space ;;
+      $'\e')
+        rest=
+        IFS= read -rsn2 -d '' -t 0.05 rest
+        case $rest in
+          '') send=Escape ;;
+          '[A' | OA) send=Up ;;
+          '[B' | OB) send=Down ;;
+          '[C' | OC) send=Right ;;
+          '[D' | OD) send=Left ;;
+          # What is left of a longer sequence holds digits.
+          *) drain; continue ;;
+        esac
+        ;;
+      *) continue ;;
+    esac
+    choice=
+    [[ $send == @([1-9]|Enter|Space) ]] && choice=1
+    # Choices that arrive together are a paste, not answers.
+    if [[ -n $choice ]] && IFS= read -rsn1 -t 0.02 rest; then
+      drain
+      note='[too many keys at once, nothing sent]'
+      continue
+    fi
+    # The session may have ended and left a shell in the pane.
+    if [[ -z ${CCMON_VM-} ]] && ! { find_session "$ref" 2>/dev/null && [[ $pane == "$target" ]]; }; then
+      pause 'ccmon: the session is gone'
+      break
+    fi
+    # Copy mode would take the keys itself.
+    if [[ $("${tm[@]}" display-message -p -t "$target" '#{pane_in_mode}') != 0 ]]; then
+      note='[the pane is in copy mode, nothing sent]'
+      continue
+    fi
+    # A choice needs the screen it was pressed for to still be there. Esc has to get
+    # through while a working claude keeps redrawing.
+    if [[ -n $choice ]] &&
+      [[ $(steady "$("${tm[@]}" capture-pane -p -t "$target")") != "$(steady "$shown")" ]]; then
+      note='[the screen changed, nothing sent]'
+      continue
+    fi
+    "${tm[@]}" send-keys -t "$target" "$send"
+    # A second choice typed before the result shows could answer the next dialog.
+    if [[ -n $choice ]]; then
+      sleep 0.3
+      drain
+    else
+      sleep 0.1
+    fi
+  done
+  printf '\e[?7h\e[?25h'
+  stty "$saved"
+}
+
 ui() {
   local tmp show_footer
   tmp=$(mktemp -d) || return
@@ -583,6 +690,7 @@ ui() {
     --bind 'load:+transform-header:"$CCMON_SELF" header' \
     --bind 'every(2):bg-transform:"$CCMON_SELF" refresh "$CCMON_UI_DIR/rows"' \
     --bind 'r:bg-transform:"$CCMON_SELF" refresh "$CCMON_UI_DIR/rows"' \
+    --bind 'p:execute("$CCMON_SELF" reply {1} {2} {3})+bg-transform:"$CCMON_SELF" refresh "$CCMON_UI_DIR/rows"' \
     --bind 'enter:transform:"$CCMON_SELF" enter {1} {2}' \
     --bind 'double-click:transform:"$CCMON_SELF" enter {1} {2}'
   # 130 is fzf's status for quitting without a selection.
@@ -671,6 +779,7 @@ case ${1-} in
   footer) footer "${2-}" ;;
   header) header ;;
   enter) TMUX=${TMUX-} enter "${2-}" "${3-}" ;;
+  reply) TMUX=${TMUX-} reply "${2-}" "${3-}" "${4-}" ;;
   name) shift; TMUX=${TMUX-} name "$@" ;;
   jump) shift; TMUX=${TMUX-} jump "$@" ;;
   *) echo 'usage: ccmon ui | ccmon list | ccmon name [-t TARGET] NAME | ccmon jump TARGET' >&2; exit 2 ;;

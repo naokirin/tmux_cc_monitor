@@ -143,6 +143,84 @@ key() { t send-keys -t "$UI" "$1"; }
   wait_screen CLOSED
 }
 
+# dialog_pane COMMAND: replaces the session's pane with one that records its input.
+dialog_pane() {
+  t respawn-pane -k -t "$TARGET" "stty raw -echo; printf DIALOG; $1 exec cat >'$BATS_TEST_TMPDIR/keys'"
+  until t capture-pane -p -t "$TARGET" | grep -q DIALOG; do sleep 0.05; done
+}
+
+sent() { od -An -c "$BATS_TEST_TMPDIR/keys" | tr -d ' \n'; }
+
+wait_sent() {
+  for _ in $(seq 100); do
+    [[ $(sent) == "$1" ]] && return
+    sleep 0.1
+  done
+  echo "sent: $(sent)" >&2
+  return 1
+}
+
+@test "p shows the session's pane and sends it keys until q" {
+  dialog_pane ''
+  key 1
+  key p
+  wait_screen DIALOG
+  wait_screen 'q: back'
+  key 2; wait_sent 2
+  # Past the moment in which a second choice is dropped.
+  sleep 1
+  key Enter; wait_sent '2\r'
+  sleep 1
+  key Down; wait_sent '2\r033[B'
+  key Escape; wait_sent '2\r033[B033'
+  key x
+  key q
+  wait_screen 'j/k: select'
+  [ "$(sent)" = '2\r033[B033' ]
+}
+
+@test "choices that arrive together are not sent" {
+  dialog_pane ''
+  key p
+  wait_screen 'q: back'
+  t send-keys -t "$UI" -l 123
+  wait_screen 'too many keys at once'
+  [ -z "$(sent)" ]
+}
+
+@test "a choice is not sent to a screen that changed, but Esc is" {
+  dialog_pane 'while :; do date +%N; sleep 0.05; done &'
+  key p
+  wait_screen 'q: back'
+  key 1
+  wait_screen 'the screen changed'
+  [ -z "$(sent)" ]
+  key Escape; wait_sent 033
+}
+
+# A permission dialog stays up under the blinking mark of the tool that asks.
+@test "a choice is sent while only a tool's mark blinks" {
+  dialog_pane "while :; do printf '\\033[3;1H● Fetch'; sleep 0.1; printf '\\033[3;1H  Fetch'; sleep 0.1; done &"
+  key p
+  wait_screen 'q: back'
+  # Several tries, as one can fall on the same phase of the blink by chance.
+  for n in 1 2 3; do
+    key "$n"
+    sleep 1
+  done
+  wait_sent 123
+}
+
+@test "nothing is sent once the session's claude is gone" {
+  dialog_pane ''
+  key p
+  wait_screen 'q: back'
+  jq -c '.claude_pid = 999999999 | .claude_start = 1' "$SESSIONS/a.json" >"$SESSIONS/a.t" && mv "$SESSIONS/a.t" "$SESSIONS/a.json"
+  key 1
+  wait_screen 'the session is gone'
+  [ -z "$(sent)" ]
+}
+
 @test "a failed jump shows why" {
   jq -c '.tmux_pane = ""' "$SESSIONS/a.json" >"$SESSIONS/a.t" && mv "$SESSIONS/a.t" "$SESSIONS/a.json"
   key Enter

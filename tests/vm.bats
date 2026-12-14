@@ -80,6 +80,16 @@ viewing() { t display -p -c "$(t list-clients -F '#{client_name}')" '#{pane_id}'
   wait_screen 'Usage *5h .* 42% *as of'
 }
 
+@test "p sends keys to the host pane" {
+  start_ui
+  t respawn-pane -k -t "$TARGET" "stty raw -echo; printf DIALOG; exec cat >'$BATS_TEST_TMPDIR/keys'"
+  t send-keys -t "$UI" p
+  wait_screen DIALOG
+  t send-keys -t "$UI" 1
+  for _ in $(seq 100); do [ -s "$BATS_TEST_TMPDIR/keys" ] && break; sleep 0.1; done
+  [ "$(<"$BATS_TEST_TMPDIR/keys")" = 1 ]
+}
+
 @test "a session without a host pane says why enter does nothing" {
   start_ui
   session a ''
