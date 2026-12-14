@@ -17,6 +17,10 @@ def what($in):
     // $in.message // ""
   | tostring | one_line | .[0:60];
 
+# A description that only repeats the command would put the command in the state file.
+def task: .type + (if (.description // "") == "" or .description == .command then ""
+                   else ": " + (.description | one_line | .[0:60]) end);
+
 . as $in
 | now as $now
 | ($in.hook_event_name // "") as $event
@@ -41,9 +45,9 @@ def what($in):
   def clear_main: .pending |= map(select(.agent != ""));
 
   if $event == "SessionStart" then
-    if $in.source == "compact" then . else .base_status = "idle" | .pending = [] end
+    if $in.source == "compact" then . else .base_status = "idle" | .pending = [] | del(.background) end
   elif $event == "UserPromptSubmit" then
-    .base_status = "working" | clear_main
+    .base_status = "working" | del(.background) | clear_main
     | ($in.prompt // "" | one_line) as $p
     # Background task reports arrive as prompts wrapped in tags.
     | if $p == "" or ($p | startswith("<")) then . else .summary = $p[0:60] end
@@ -55,10 +59,13 @@ def what($in):
     .pending |= map(select(.agent != $agent or (.tool != $tool and .tool != "elicitation")))
     | if $agent == "" then .base_status = "working" else . end
   elif $event == "Notification" and $in.notification_type == "elicitation_dialog" then wait_for("elicitation")
-  elif $event == "Notification" and $in.notification_type == "idle_prompt" then .base_status = "waiting" | clear_main
-  elif ($event == "Stop" or $event == "StopFailure") and $agent == "" then .base_status = "waiting" | clear_main
+  elif $event == "Notification" and $in.notification_type == "idle_prompt" then .base_status = (if (.background // []) != [] then "background" else "waiting" end) | clear_main
+  elif $event == "Stop" and $agent == "" then
+    .background = [$in.background_tasks[]? | task]
+    | .base_status = (if .background != [] then "background" else "waiting" end) | clear_main
+  elif $event == "StopFailure" and $agent == "" then .base_status = "waiting" | del(.background) | clear_main
   elif $event == "SubagentStop" and $agent != "" then .pending |= map(select(.agent != $agent))
-  elif $event == "SessionEnd" then .base_status = "ended" | .pending = []
+  elif $event == "SessionEnd" then .base_status = "ended" | .pending = [] | del(.background)
   else .
   end
 | if $agent == "" then .last_event_at = $now else . end

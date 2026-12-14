@@ -163,6 +163,14 @@ key() { t send-keys -t "$UI" "$1"; }
   [[ "$(screen | tail -1)" == *'j/k: select'* ]]
 }
 
+@test "the lower pane names the background tasks, and the title counts the session" {
+  jq -c '.status = "background" | .base_status = "background" | .background = ["shell: run the tests"]' \
+    "$SESSIONS/a.json" >"$SESSIONS/a.t" && mv "$SESSIONS/a.t" "$SESSIONS/a.json"
+  key r
+  wait_screen 'Status *Background - shell: run the tests'
+  wait_screen 'tmux_cc_monitor.* Background 1$'
+}
+
 @test "the lower pane follows changes to the selected session" {
   wait_screen 'Status *Waiting'
   jq -c '.cwd = "/moved"' "$SESSIONS/a.json" >"$SESSIONS/a.t" && mv "$SESSIONS/a.t" "$SESSIONS/a.json"

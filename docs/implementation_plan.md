@@ -26,8 +26,9 @@ tests/             # bats テスト（fixture JSON を入力にする）
 | `PermissionRequest` | 変えない | 追加 |
 | `PostToolUse`、`PostToolUseFailure` | 本体分なら Working | 同じエージェント・ツール名を消す |
 | `Notification`（`elicitation_dialog`） | 変えない | 本体分として追加 |
-| `Notification`（`idle_prompt`） | Waiting | 本体分を消す |
-| `Stop`、`StopFailure` | Waiting | 本体分を消す |
+| `Notification`（`idle_prompt`） | background task が残っていれば Background、なければ Waiting | 本体分を消す |
+| `Stop` | `background_tasks` が空でなければ Background、空なら Waiting | 本体分を消す |
+| `StopFailure` | Waiting | 本体分を消す |
 | `SubagentStop` | 変えない | そのエージェント分を消す |
 | `SessionEnd` | Ended | 全消去 |
 

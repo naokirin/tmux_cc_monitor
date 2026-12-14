@@ -25,6 +25,23 @@ sub() { printf '{"agent_id":"%s","tool_name":"%s"}' "$1" "$2"; }
   send SessionEnd; [ "$(field .status)" = ended ]
 }
 
+@test "a turn that leaves background tasks running is not waiting until they end" {
+  send Stop '{"background_tasks":[{"type":"shell","description":"run the tests","command":"make test"},
+    {"type":"shell","description":"curl -H secret","command":"curl -H secret"}]}'
+  [ "$(field .status)" = background ]
+  [ "$(field '.background | join(", ")')" = 'shell: run the tests, shell' ]
+  ! grep -q 'make test\|secret' "$STATE"
+  send Notification '{"notification_type":"idle_prompt"}'; [ "$(field .status)" = background ]
+  send UserPromptSubmit '{"prompt":"<task-notification>"}'; [ "$(field .status)" = working ]
+  send Stop '{"background_tasks":[]}'; [ "$(field .status)" = waiting ]
+}
+
+@test "a turn interrupted after background tasks ended does not bring them back" {
+  send Stop '{"background_tasks":[{"type":"shell"}]}'
+  send UserPromptSubmit
+  send Notification '{"notification_type":"idle_prompt"}'; [ "$(field .status)" = waiting ]
+}
+
 @test "approval clears needs_input" {
   send UserPromptSubmit
   send PermissionRequest '{"tool_name":"Bash"}'; [ "$(field .status)" = needs_input ]

@@ -236,6 +236,12 @@ waiting='{"status": "needs_input", "summary": "the prompt",
   [[ "$(row a)" == *"*Needs Input"*"permission for Bash: run the tests"* ]]
 }
 
+@test "a session with background tasks shows Background and keeps the prompt" {
+  session a '{"status": "background", "base_status": "background", "summary": "the prompt",
+    "background": ["shell: run the tests"]}'
+  [[ "$(row a)" =~ \ Background\ .*the\ prompt$ ]]
+}
+
 @test "a waiting session keeps the prompt as its summary" {
   jq -nc '{type: "assistant", message: {content: [{type: "text",
     text: "done.\n\nI changed a lot of things in many files. Should I commit this?\n```\n"}]}},

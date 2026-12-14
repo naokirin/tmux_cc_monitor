@@ -55,7 +55,8 @@ DETAIL_STATE=$WAITS'
 [ (.cwd // "" | one_line), (.transcript_path // ""), (.claude_pid // ""),
   (.started_at | floor), (.last_event_at | floor),
   waits,
-  (.summary // "" | one_line)
+  (.summary // "" | one_line),
+  (.background // [] | join(", ") | one_line)
 ] | map(tostring) | join("\u001f")'
 
 # The transcript format is internal to Claude Code, so every value may come out empty.
@@ -257,13 +258,14 @@ rule() { printf '\t-'; }
 # detail ID STATUS_LABEL TARGET BRANCH: the session's fields for the ui's lower pane.
 detail() {
   local cwd transcript pid started updated waits summary ago
-  local prompt='' reply='' tool='' model='' context='' mode='' title=''
-  IFS=$'\x1f' read -r cwd transcript pid started updated waits summary \
+  local background prompt='' reply='' tool='' model='' context='' mode='' title=''
+  IFS=$'\x1f' read -r cwd transcript pid started updated waits summary background \
     < <(jq -r "$DETAIL_STATE" "$DIR/sessions/$1.json" 2>/dev/null) || return 0
   [[ -r $transcript ]] && IFS=$'\x1f' read -r prompt reply tool model context mode title \
     < <(tail -n 200 "$transcript" | jq -Rnr "$DETAIL_TRANSCRIPT" 2>/dev/null)
   # An approved permission stays in the state file until the tool finishes.
   [[ $2 == *'Needs Input' ]] || waits=
+  [[ $2 != Background ]] || waits=$background
   field Title "$title"
   field Status "$2${waits:+ - $waits}"
   [[ $4 == - ]] || field Branch "$4"
@@ -296,6 +298,7 @@ table() {
     case $status in
       working) label=Working ;;
       waiting) label=Waiting ;;
+      background) label=Background ;;
       needs_input) label='*Needs Input' ;;
       *) label=Idle ;;
     esac
@@ -545,7 +548,7 @@ title() {
 header() {
   local line label n
   line=$(title)
-  for label in '*Needs Input' Waiting Working Idle; do
+  for label in '*Needs Input' Waiting Working Background Idle; do
     n=$(grep -cF $'\tStatus   '"$label" "${CCMON_UI_DIR-}/rows" 2>/dev/null)
     ((n)) && line+="   $label $n"
   done

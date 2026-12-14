@@ -299,9 +299,16 @@ TASK は `ccmon name` で付けた名前、`claude --name` か `/rename` の名�
 | STATUS | 意味 |
 |---|---|
 | Working | 作業中 |
+| Background | 応答は終わったが、background task の終了を待っている |
 | *Needs Input | 権限確認、質問、プラン承認などを待っている。黄色の太字で表示します（環境変数 `NO_COLOR` で色を消せます） |
 | Waiting | 応答が終わり、次の指示を待っている |
 | Idle | 起動しただけ、または状態を特定できない |
+
+Background の間は、下側の Status に task の種類と説明を表示します。次の点に注意してください。
+
+- 開発サーバーのように終了しない task があると、応答が終わっていても Background のままです。
+- `/tasks` などで task を止めても hook が発火しない場合は、次の操作まで Background のままになります。
+- `/loop` などの予約された実行は対象外で、次の実行までは Waiting です。
 
 終了したセッションは一覧に出ません。記録は 24 時間後、次に一覧を表示したときに削除します。
 
@@ -311,6 +318,7 @@ TASK は `ccmon name` で付けた名前、`claude --name` か `/rename` の名�
 
 - 直近のプロンプトの先頭 60 文字
 - 入力待ちの間は、待っている内容の先頭 60 文字（[表示する内容](#使い方)）
+- background task の種類と、説明の先頭 60 文字（説明がコマンドと同じ場合は種類だけ）
 - セッション名と、`ccmon name` で付けた名前
 - 作業ディレクトリ、リポジトリ名、transcript と hook のパス
 - tmux の pane とソケット、Claude のプロセス ID
