@@ -5,15 +5,15 @@ tmux で並行して動かしている Claude Code セッションを一覧表�
 ```text
   tmux_cc_monitor v0.1.0   *Needs Input 1   Waiting 1   Working 1
 ──────────────────────────────────────────────────────────────────────────────
-  REPOSITORY       TASK          STATUS        STARTED      UPDATED  TARGET    SUMMARY
-  another-project  code-review   Waiting       11:00        11:05    work:2.1  この差分をレビューして
-> game-project     UI layout     Working       12/10 10:20  11:42    work:0.0  レイアウトを調整して
-  game-project     Unknown       *Needs Input  10:35        11:40    work:1.0  permission for WebFetch: https://partner.steamgames.com/doc
+  REPOSITORY       BRANCH     TASK          STATUS        STARTED      UPDATED  TARGET    SUMMARY
+  another-project  main       code-review   Waiting       11:00        11:05    work:2.1  この差分をレビューして
+> game-project     ui-layout  UI layout     Working       12/10 10:20  11:42    work:0.0  レイアウトを調整して
+  game-project     main       Unknown       *Needs Input  10:35        11:40    work:1.0  permission for WebFetch: https://partner.steamgames.com/doc
 
 ──────────────────────────────────────────────────────────────────────────────
   Title    UI のレイアウト調整
   Status   Working
-  Branch   main
+  Branch   ui-layout
   Dir      /home/me/game-project
   ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄
   Prompt   ❯ レイアウトを調整して
@@ -239,6 +239,8 @@ Claude Code は `vm` で入ったシェルから起動してください。起�
 
 一覧はリポジトリ名の順に並び、同じリポジトリ内は開始日時の古い順です。
 
+BRANCH はセッションの作業ディレクトリで現在チェックアウトしているブランチです。30 文字を超える場合は末尾を省略します。git の管理外や detached HEAD の場合は `-` です。
+
 SUMMARY は直近のプロンプトの先頭です。
 
 `*Needs Input` の間は、SUMMARY にプロンプトの代わりに待っている内容を表示します。
@@ -271,7 +273,7 @@ STARTED は開始日時、UPDATED はメインの agent の最後のイベント
 | Session | セッション ID、プロセス ID、pane |
 | Time | 開始・更新日時と経過時間 |
 
-Title、Tool、Reply、Model、Branch と全文に近い Prompt は、表示のたびに transcript の末尾 200 行から読みます。transcript の形式は Claude Code の内部仕様なので、更新で表示されなくなる可能性があります。項目が収まらない場合は、Reply 以外の長い値、Reply の順に行数を減らし、それでも収まらなければ下の項目から切り捨てます。
+Title、Tool、Reply、Model と全文に近い Prompt は、表示のたびに transcript の末尾 200 行から読みます。transcript の形式は Claude Code の内部仕様なので、更新で表示されなくなる可能性があります。項目が収まらない場合は、Reply 以外の長い値、Reply の順に行数を減らし、それでも収まらなければ下の項目から切り捨てます。
 
 `ccmon ui` の上部にはツール名、`.claude-plugin/plugin.json` のバージョン、状態ごとのセッション数（0 件の状態は省略）を、下部には Plan の使用率（5 時間枠と 1 週間枠）とリセット日時を表示します。
 

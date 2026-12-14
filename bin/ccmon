@@ -45,6 +45,7 @@ FIELDS=$WAITS'
   (.ended_at // .last_event_at | floor), (.started_at | floor),
   (.claude_pid // ""), (.claude_start // ""),
   (.tmux_socket // ""), (.tmux_pane // ""), (.transcript_path // ""),
+  (.cwd // "" | one_line),
   (.repository // "Unknown" | one_line),
   (.task_name // .session_title // "Unknown" | one_line),
   (.summary // "" | one_line), (.host_pane // "")
@@ -75,7 +76,6 @@ def blocks: .message.content | if type == "array" then .[] else empty end;
           | .input_tokens + .cache_read_input_tokens + .cache_creation_input_tokens
           | "\(. / 1000 | floor)k tokens") // ""),
     (last($e[] | .permissionMode // empty) // ""),
-    (last($e[] | .gitBranch // empty) // ""),
     (last($e[] | .aiTitle // empty) // "")
   ] | map(flat)
 | [.[0][0:300], .[1][-1000:]] + (.[2:] | map(.[0:300])) | join("\u001f")'
@@ -149,12 +149,12 @@ claude_alive() {
 }
 
 collect() {
-  local file now id base status waits seen ended started pid start socket pane transcript repo task summary host
+  local file now id base status waits seen ended started pid start socket pane transcript cwd repo branch task summary host
   local target alive marker text i
   local -a suspects=() before=()
   now=${EPOCHSECONDS}
   for file in "$DIR"/sessions/*.json; do
-    IFS=$'\x1f' read -r id base status waits seen ended started pid start socket pane transcript repo task summary host \
+    IFS=$'\x1f' read -r id base status waits seen ended started pid start socket pane transcript cwd repo task summary host \
       < <(jq -r "$FIELDS" "$file" 2>/dev/null) || continue
 
     if [[ $base == ended ]]; then
@@ -180,13 +180,19 @@ collect() {
       fi
     fi
 
+    # git -C "" would answer for the current directory.
+    branch=
+    [[ -n $cwd ]] && branch=$(git -C "$cwd" branch --show-current 2>/dev/null)
+    # column(1) drops an empty cell, which would shift the ones after it.
+    branch=${branch:--}
+
     # An interrupt before the first output leaves no trace but the screen. The
     # footer alone cannot tell: Claude hides it while the input box has text.
     if [[ $status == working && $target != - ]] && ((now - ${seen%.*} > SCREEN_GRACE)); then
       text=$(screen "$socket" "$pane")
       if [[ $text != *'esc to interrupt'* ]]; then
         before+=("$text")
-        suspects+=("$(row "$id" "$seen" "$ended" "$started" "$pane" "$socket" "$repo" "$task" "$target" "$host" "$summary")")
+        suspects+=("$(row "$id" "$seen" "$ended" "$started" "$pane" "$socket" "$repo" "$branch" "$task" "$target" "$host" "$summary")")
         continue
       fi
     fi
@@ -201,18 +207,18 @@ collect() {
       fi
     fi
 
-    row "$started" "$id" "$ended" "$repo" "$task" "$status" "$target" "$host" "$summary"
+    row "$started" "$id" "$ended" "$repo" "$branch" "$task" "$status" "$target" "$host" "$summary"
   done
 
   ((${#suspects[@]})) && sleep "$SCREEN_INTERVAL"
   for i in "${!suspects[@]}"; do
-    IFS=$'\x1f' read -r id seen ended started pane socket repo task target host summary <<<"${suspects[i]}"
+    IFS=$'\x1f' read -r id seen ended started pane socket repo branch task target host summary <<<"${suspects[i]}"
     status=working
     if [[ $(without_notices "$(screen "$socket" "$pane")") == "$(without_notices "${before[i]}")" ]]; then
       status=idle
       update "$id" "$IDLE" --argjson seen "$seen"
     fi
-    row "$started" "$id" "$ended" "$repo" "$task" "$status" "$target" "$host" "$summary"
+    row "$started" "$id" "$ended" "$repo" "$branch" "$task" "$status" "$target" "$host" "$summary"
   done
   find "$DIR/locks" -name '*.lock' -mmin +1440 2>/dev/null | while read -r file; do
     id=${file##*/}
@@ -248,19 +254,19 @@ field() { [[ -z $2 ]] || printf '\t%-9s%s' "$1" "$2"; }
 # Ends a group of fields; footer() draws it as a divider.
 rule() { printf '\t-'; }
 
-# detail ID STATUS_LABEL TARGET: the session's fields for the ui's lower pane.
+# detail ID STATUS_LABEL TARGET BRANCH: the session's fields for the ui's lower pane.
 detail() {
   local cwd transcript pid started updated waits summary ago
-  local prompt='' reply='' tool='' model='' context='' mode='' branch='' title=''
+  local prompt='' reply='' tool='' model='' context='' mode='' title=''
   IFS=$'\x1f' read -r cwd transcript pid started updated waits summary \
     < <(jq -r "$DETAIL_STATE" "$DIR/sessions/$1.json" 2>/dev/null) || return 0
-  [[ -r $transcript ]] && IFS=$'\x1f' read -r prompt reply tool model context mode branch title \
+  [[ -r $transcript ]] && IFS=$'\x1f' read -r prompt reply tool model context mode title \
     < <(tail -n 200 "$transcript" | jq -Rnr "$DETAIL_TRANSCRIPT" 2>/dev/null)
   # An approved permission stays in the state file until the tool finishes.
   [[ $2 == *'Needs Input' ]] || waits=
   field Title "$title"
   field Status "$2${waits:+ - $waits}"
-  field Branch "$branch"
+  [[ $4 == - ]] || field Branch "$4"
   field Dir "$cwd"
   rule
   prompt=${prompt:-$summary}
@@ -280,13 +286,13 @@ detail() {
 
 # One tab-separated line per session after a header line. Fields 1 and 2 are the session
 # id and the pane of the host's tmux, which is empty unless Claude runs in a VM.
-# With "detail", the fields after the 9th are those of detail().
+# With "detail", the fields after the 10th are those of detail().
 table() {
-  local with_detail=${1-} started id updated repo task status target host summary label
+  local with_detail=${1-} started id updated repo branch task status target host summary label short
   printf '\t'
-  printf '\t%s' REPOSITORY TASK STATUS STARTED UPDATED TARGET SUMMARY
+  printf '\t%s' REPOSITORY BRANCH TASK STATUS STARTED UPDATED TARGET SUMMARY
   echo
-  while IFS=$'\x1f' read -r started id updated repo task status target host summary; do
+  while IFS=$'\x1f' read -r started id updated repo branch task status target host summary; do
     case $status in
       working) label=Working ;;
       waiting) label=Waiting ;;
@@ -294,9 +300,12 @@ table() {
       *) label=Idle ;;
     esac
     [[ $target == - && -n $host ]] && target=$host
-    printf '%s\t' "$id" "$host" "$repo" "$task" "$label" "$(stamp "$started")" "$(stamp "$updated")" "$target"
+    # A long name would push the summary off the right of the row.
+    short=$branch
+    ((${#short} <= 30)) || short=${short:0:27}...
+    printf '%s\t' "$id" "$host" "$repo" "$short" "$task" "$label" "$(stamp "$started")" "$(stamp "$updated")" "$target"
     printf '%s' "$summary"
-    [[ -z $with_detail ]] || detail "$id" "$label" "$target"
+    [[ -z $with_detail ]] || detail "$id" "$label" "$target" "$branch"
     echo
   done < <(collect | sort -t $'\x1f' -k4,4 -k1,1n)
 }
@@ -345,8 +354,8 @@ rows() {
   t=$(table detail)
   usage=$(jq -r "$USAGE" "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" 2>/dev/null)
   [[ -z $usage ]] || refresh_usage "${usage##* }"
-  paste <(cut -f1,2 <<<"$t") <(cut -f3-9 <<<"$t" | column -t -s $'\t' | highlight) \
-    <(printf '%s\n' "$usage"; tail -n +2 <<<"$t" | cut -f10-)
+  paste <(cut -f1,2 <<<"$t") <(cut -f3-10 <<<"$t" | column -t -s $'\t' | highlight) \
+    <(printf '%s\n' "$usage"; tail -n +2 <<<"$t" | cut -f11-)
 }
 
 # Runs a command for at most SECONDS. macOS has no timeout(1).

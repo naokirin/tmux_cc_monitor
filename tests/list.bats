@@ -51,17 +51,17 @@ transcript() {
   echo "$BATS_TEST_TMPDIR/t.jsonl"
 }
 
-@test "lists repository, task, status, times, target and summary" {
+@test "lists repository, branch, task, status, times, target and summary" {
   pane 'esc to interrupt'
   session a "$(in_pane | jq -c '. + {task_name: "画面の調整", summary: "直して"}')"
-  [[ "$(row a)" =~ ^repo-a\ +画面の調整\ +Working\ +([0-9/]+\ )?[0-9:]+\ +([0-9/]+\ )?[0-9:]+\ +0:0\.0\ +直して ]]
+  [[ "$(row a)" =~ ^repo-a\ +-\ +画面の調整\ +Working\ +([0-9/]+\ )?[0-9:]+\ +([0-9/]+\ )?[0-9:]+\ +0:0\.0\ +直して ]]
 }
 
 @test "sessions are sorted by repository, then by start time" {
   session a "{\"repository\": \"zeta\", \"started_at\": $((NOW - 30))}"
   session b "{\"repository\": \"alpha\", \"started_at\": $((NOW - 10)), \"task_name\": \"newer\"}"
   session c "{\"repository\": \"alpha\", \"started_at\": $((NOW - 20)), \"task_name\": \"older\"}"
-  [ "$("$CCMON" list | awk 'NR > 1 {print $1, $2}' | tr '\n' ,)" = 'alpha older,alpha newer,zeta Unknown,' ]
+  [ "$("$CCMON" list | awk 'NR > 1 {print $1, $3}' | tr '\n' ,)" = 'alpha older,alpha newer,zeta Unknown,' ]
 }
 
 @test "today's times omit the date, and older ones keep it" {
@@ -70,6 +70,19 @@ transcript() {
   NOW=$(date +%s)
   session a "{\"started_at\": $old.5, \"last_event_at\": $NOW.5}"
   [[ "$(row a)" == *" $(date -d "@$old" '+%m/%d %H:%M')  $(date -d "@$NOW" +%H:%M) "* ]]
+}
+
+@test "shows the branch of the session's directory, cut when long" {
+  local long=feature/a-branch-name-that-goes-on-and-on
+  git init -q -b topic "$BATS_TEST_TMPDIR/a"
+  git init -q -b "$long" "$BATS_TEST_TMPDIR/b"
+  session a "{\"cwd\": \"$BATS_TEST_TMPDIR/a\"}"
+  session b "{\"cwd\": \"$BATS_TEST_TMPDIR/b\"}"
+  [[ "$(row a)" =~ ^repo-a\ +topic\  ]]
+  [[ "$(row b)" =~ ^repo-b\ +${long:0:27}\.\.\.\  ]]
+  mkdir "$BATS_TEST_TMPDIR/c"
+  session c "{\"cwd\": \"$BATS_TEST_TMPDIR/c\"}"
+  [[ "$(row c)" =~ ^repo-c\ +-\  ]]
 }
 
 @test "the header lines up with the columns" {

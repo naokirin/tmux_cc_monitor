@@ -52,8 +52,8 @@ selected() { screen | grep '^>'; }
 key() { t send-keys -t "$UI" "$1"; }
 
 @test "shows the header and hides session ids" {
-  screen | grep -q 'REPOSITORY *TASK *STATUS *STARTED *UPDATED *TARGET *SUMMARY'
-  [[ "$(selected)" =~ ^\>\ repo-a\ +Unknown\ +Waiting ]]
+  screen | grep -q 'REPOSITORY *BRANCH *TASK *STATUS *STARTED *UPDATED *TARGET *SUMMARY'
+  [[ "$(selected)" =~ ^\>\ repo-a\ +-\ +Unknown\ +Waiting ]]
 }
 
 @test "a line separates the title from the list" {
@@ -138,12 +138,13 @@ key() { t send-keys -t "$UI" "$1"; }
 @test "the lower pane follows the selection and the help stays on the last line" {
   local transcript=$BATS_TEST_TMPDIR/t.jsonl
   jq -nc '{type: "last-prompt", lastPrompt: "fix the\nlayout"},
-    {type: "assistant", gitBranch: "topic", message: {model: "claude-x",
+    {type: "assistant", message: {model: "claude-x",
       usage: {input_tokens: 1000, cache_read_input_tokens: 2000, cache_creation_input_tokens: 0},
       content: [{type: "text", text: "on it"}, {type: "tool_use", name: "Bash", input: {command: "make (all)"}}]}}' \
     >"$transcript"
   session b 200
-  jq -c --arg t "$transcript" '.transcript_path = $t | .cwd = "/work/b" | .status = "needs_input"
+  git init -q -b topic "$BATS_TEST_TMPDIR/b"
+  jq -c --arg t "$transcript" --arg d "$BATS_TEST_TMPDIR/b" '.transcript_path = $t | .cwd = $d | .status = "needs_input"
     | .pending = [{agent: "x", tool: "Bash"}]' "$SESSIONS/b.json" >"$SESSIONS/b.t" && mv "$SESSIONS/b.t" "$SESSIONS/b.json"
   key r
   wait_screen repo-b
@@ -154,7 +155,7 @@ key() { t send-keys -t "$UI" "$1"; }
   wait_screen 'Session *b'
   wait_screen '^  Time '
   for line in 'Status *\*Needs Input - permission for Bash (subagent)' 'Tool *Bash make (all)' \
-    'Prompt *❯ fix the layout' 'Reply *on it' 'Model *claude-x, context 3k tokens' 'Branch *topic' 'Dir */work/b'; do
+    'Prompt *❯ fix the layout' 'Reply *on it' 'Model *claude-x, context 3k tokens' 'Branch *topic' 'Dir */.*/b'; do
     screen | grep -q "$line"
   done
   [ "$(screen | grep -oE '┄+|^  (Title|Status|Prompt|Tool|Reply|Model|Session|Branch|Dir|Time) ' |
