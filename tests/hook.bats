@@ -42,6 +42,16 @@ sub() { printf '{"agent_id":"%s","tool_name":"%s"}' "$1" "$2"; }
   send Notification '{"notification_type":"idle_prompt"}'; [ "$(field .status)" = waiting ]
 }
 
+@test "records the session when no ancestor process is claude" {
+  local sock=$BATS_TEST_TMPDIR/sock input=$BATS_TEST_TMPDIR/input
+  echo '{"session_id":"s1","hook_event_name":"SessionStart"}' >"$input"
+  # A tmux server is a daemon, so nothing above the hook is the claude that runs these tests.
+  tmux -S "$sock" -f /dev/null new-session -d "'$HOOK' <'$input'; tmux -S '$sock' wait-for -S done; sleep 10"
+  timeout 5 tmux -S "$sock" wait-for done
+  tmux -S "$sock" kill-server
+  [ "$(field .claude_pid)" = null ]
+}
+
 @test "approval clears needs_input" {
   send UserPromptSubmit
   send PermissionRequest '{"tool_name":"Bash"}'; [ "$(field .status)" = needs_input ]
