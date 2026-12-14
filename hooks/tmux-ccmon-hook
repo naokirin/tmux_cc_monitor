@@ -122,7 +122,7 @@ main() {
       --arg repository "$([[ -n $cwd ]] && repository_name "$cwd")" \
       --arg pane "${TMUX_PANE-}" --arg socket "${TMUX%%,*}" \
       --arg pid "$claude_pid" --arg start "$claude_start" --arg hook "${BASH_SOURCE[0]}" \
-      --arg host "${CCMON_HOST_PANE-}" \
+      --arg host "${TMUX_CCMON_HOST_PANE-}" \
       '{repository: $repository, tmux_pane: $pane, tmux_socket: $socket, hook_path: $hook,
         host_pane: (if $host | test("^%[0-9]+$") then $host else "" end),
         claude_pid: ($pid | tonumber? // null), claude_start: ($start | tonumber? // null)}

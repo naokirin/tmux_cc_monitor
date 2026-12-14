@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Usage: ccmon ui [--popup] [--vm LIMA_INSTANCE]
-#        ccmon list
-#        ccmon name [-t %PANE | -t SESSION_ID] NAME
-#        ccmon jump %PANE | SESSION_ID
+# Usage: tmux-ccmon ui [--popup] [--vm LIMA_INSTANCE]
+#        tmux-ccmon list
+#        tmux-ccmon name [-t %PANE | -t SESSION_ID] NAME
+#        tmux-ccmon jump %PANE | SESSION_ID
 set -u -o pipefail
-((BASH_VERSINFO[0] >= 5)) || { echo 'ccmon: bash 5 or later is required' >&2; exit 1; }
+((BASH_VERSINFO[0] >= 5)) || { echo 'tmux-ccmon: bash 5 or later is required' >&2; exit 1; }
 umask 077
 shopt -s nullglob
 
@@ -16,7 +16,7 @@ SCREEN_GRACE=5
 SCREEN_INTERVAL=1.2
 VM_TIMEOUT=5
 # Seconds between refreshes of the plan's usage. 0 turns them off.
-USAGE_INTERVAL=${CCMON_USAGE_INTERVAL:-300}
+USAGE_INTERVAL=${TMUX_CCMON_USAGE_INTERVAL:-300}
 [[ $USAGE_INTERVAL =~ ^[0-9]+$ ]] || USAGE_INTERVAL=300
 HELP='j/k: select  enter: jump  p: reply  r: refresh  q: quit'
 
@@ -200,7 +200,7 @@ collect() {
 
     if [[ $status == needs_input ]]; then
       # The state file keeps the wait, so that a misread lasts only until the next refresh.
-      if [[ ${CCMON_WORKING_PANES-} == *",$host,"* && -n $host ]] ||
+      if [[ ${TMUX_CCMON_WORKING_PANES-} == *",$host,"* && -n $host ]] ||
         { [[ $target != - ]] && screen "$socket" "$pane" | footer_says_working; }; then
         status=working
       else
@@ -384,7 +384,7 @@ host_working_panes() {
   while IFS=$'\t' read -r id pane _; do
     [[ $pane =~ ^%[0-9]+$ ]] && tmux capture-pane -p -t "$pane" 2>/dev/null | footer_says_working &&
       working+=$pane,
-  done 2>/dev/null <"${CCMON_UI_DIR-}/rows"
+  done 2>/dev/null <"${TMUX_CCMON_UI_DIR-}/rows"
 }
 
 # The VM's output reaches this terminal, so every control character is dropped and the
@@ -395,8 +395,8 @@ vm_rows() {
   host_working_panes
   # limactl would otherwise read the keystrokes meant for fzf.
   # shellcheck disable=SC2016
-  if run_limited "$VM_TIMEOUT" limactl shell --workdir / "$CCMON_VM" \
-    sh -c 'NO_COLOR=1 CCMON_WORKING_PANES="$1" "$HOME/.local/bin/ccmon" rows' sh "$working" \
+  if run_limited "$VM_TIMEOUT" limactl shell --workdir / "$TMUX_CCMON_VM" \
+    sh -c 'NO_COLOR=1 TMUX_CCMON_WORKING_PANES="$1" "$HOME/.local/bin/tmux-ccmon" rows' sh "$working" \
     </dev/null >"$out"; then
     t=$(LC_ALL=C tr -d '\000-\010\013-\037\177' <"$out")
     rm -f "$out"
@@ -407,7 +407,7 @@ vm_rows() {
   fi
 }
 
-source_rows() { if [[ -n ${CCMON_VM-} ]]; then vm_rows; else rows; fi; }
+source_rows() { if [[ -n ${TMUX_CCMON_VM-} ]]; then vm_rows; else rows; fi; }
 
 # The slow part stays out of fzf's reload, which blocks the cursor while --track
 # looks for the selected row.
@@ -420,9 +420,9 @@ refresh() {
   trap "rmdir $(printf '%q' "$file.lock")" EXIT
   if ! source_rows >"$file.tmp"; then
     : >"$file.failed"
-    printf 'cannot reach VM %s\n' "${CCMON_VM-}" >"$message"
+    printf 'cannot reach VM %s\n' "${TMUX_CCMON_VM-}" >"$message"
     # shellcheck disable=SC2016
-    printf '%s\n' 'transform-footer:"$CCMON_SELF" footer {4..}'
+    printf '%s\n' 'transform-footer:"$TMUX_CCMON_SELF" footer {4..}'
     return
   fi
   mv -f "$file.tmp" "$file" || return
@@ -470,7 +470,7 @@ window() {
 usage_line() {
   local line='' p5 r5 p7 r7 at bar=''
   usage=''
-  { read -r line <"${CCMON_UI_DIR-}/rows"; } 2>/dev/null
+  { read -r line <"${TMUX_CCMON_UI_DIR-}/rows"; } 2>/dev/null
   read -r p5 r5 p7 r7 at <<<"${line##*$'\t'}"
   [[ $at =~ ^[0-9]+$ ]] || return 0
   (($1 >= 96)) && bar=1
@@ -513,14 +513,14 @@ footer() {
     printf '%s\n' "${rule// /─}"
   fi
   [[ -z $usage ]] || printf '%s\n' "$usage"
-  message=$(cat "${CCMON_UI_DIR-}/message" 2>/dev/null)
+  message=$(cat "${TMUX_CCMON_UI_DIR-}/message" 2>/dev/null)
   printf '%s\n' "${message:-$HELP}"
 }
 
 # Jumps to a pane of this machine's tmux that the VM reported for a session.
 jump_host() {
-  [[ $1 =~ ^%[0-9]+$ ]] || { echo 'ccmon: no host pane recorded for this session' >&2; return 1; }
-  [[ -n $TMUX ]] || { echo 'ccmon: jump needs to run inside tmux' >&2; return 1; }
+  [[ $1 =~ ^%[0-9]+$ ]] || { echo 'tmux-ccmon: no host pane recorded for this session' >&2; return 1; }
+  [[ -n $TMUX ]] || { echo 'tmux-ccmon: jump needs to run inside tmux' >&2; return 1; }
   tmux switch-client -Z -t "$1"
 }
 
@@ -528,24 +528,24 @@ jump_host() {
 # Prints the fzf action that follows the jump.
 enter() {
   local error
-  if [[ -n ${CCMON_VM-} ]]; then
+  if [[ -n ${TMUX_CCMON_VM-} ]]; then
     error=$(jump_host "${2-}" 2>&1)
   else
     error=$(jump "${1-}" 2>&1)
   fi && {
     # A popup covers the pane it jumped to until it closes.
-    [[ -n ${CCMON_POPUP-} ]] && { echo abort; return; }
+    [[ -n ${TMUX_CCMON_POPUP-} ]] && { echo abort; return; }
     error=
   }
-  printf '%s\n' ${error:+"$error"} "$HELP" >"$CCMON_UI_DIR/message"
+  printf '%s\n' ${error:+"$error"} "$HELP" >"$TMUX_CCMON_UI_DIR/message"
   # shellcheck disable=SC2016
-  echo 'transform-footer:"$CCMON_SELF" footer {4..}'
+  echo 'transform-footer:"$TMUX_CCMON_SELF" footer {4..}'
 }
 
 # Read with bash alone, since the host of a VM has no jq.
 title() {
   local manifest
-  manifest=$(cat "${CCMON_SELF%/bin/*}/.claude-plugin/plugin.json" 2>/dev/null)
+  manifest=$(cat "${TMUX_CCMON_SELF%/bin/*}/.claude-plugin/plugin.json" 2>/dev/null)
   [[ $manifest =~ \"version\"[[:space:]]*:[[:space:]]*\"([^\"]+)\" ]]
   printf 'tmux_cc_monitor%s' "${BASH_REMATCH[1]:+ v${BASH_REMATCH[1]}}"
 }
@@ -556,7 +556,7 @@ header() {
   local line label n
   line=$(title)
   for label in '*Needs Input' Waiting Working Background Idle; do
-    n=$(grep -cF $'\tStatus   '"$label" "${CCMON_UI_DIR-}/rows" 2>/dev/null)
+    n=$(grep -cF $'\tStatus   '"$label" "${TMUX_CCMON_UI_DIR-}/rows" 2>/dev/null)
     ((n)) && line+="   $label $n"
   done
   highlight <<<"$line"
@@ -584,12 +584,12 @@ drain() {
 reply() {
   local ref=$1 host=$2 row=$3 id='' socket='' pane='' target shown colored key rest send choice note='' saved status done=
   local -a tm=(tmux)
-  if [[ -n ${CCMON_VM-} ]]; then
-    [[ $host =~ ^%[0-9]+$ && -n $TMUX ]] || { pause 'ccmon: no host pane recorded for this session'; return; }
+  if [[ -n ${TMUX_CCMON_VM-} ]]; then
+    [[ $host =~ ^%[0-9]+$ && -n $TMUX ]] || { pause 'tmux-ccmon: no host pane recorded for this session'; return; }
     pane=$host
   else
     find_session "$ref" 2>/dev/null && [[ -n $socket && -n $pane ]] ||
-      { pause 'ccmon: this session has no tmux pane'; return; }
+      { pause 'tmux-ccmon: this session has no tmux pane'; return; }
     tm=(tmux -S "$socket")
   fi
   target=$pane
@@ -599,7 +599,7 @@ reply() {
   # No autowrap: a pane wider than this screen would push its own lines out of view.
   printf '\e[?7l\e[?25l'
   while [[ -z $done ]]; do
-    shown=$("${tm[@]}" capture-pane -p -t "$target" 2>/dev/null) || { pause 'ccmon: the pane is gone'; break; }
+    shown=$("${tm[@]}" capture-pane -p -t "$target" 2>/dev/null) || { pause 'tmux-ccmon: the pane is gone'; break; }
     colored=$("${tm[@]}" capture-pane -e -p -t "$target" 2>/dev/null)
     printf '\e[H\e[2J%s\n1-9 Enter Esc arrows Tab Space: send  q: back  %s\n\n' "$row" "$note"
     printf '%s\e[0m' "$(tail -n $((${FZF_LINES:-24} - 4)) <<<"$colored")"
@@ -640,8 +640,8 @@ reply() {
       continue
     fi
     # The session may have ended and left a shell in the pane.
-    if [[ -z ${CCMON_VM-} ]] && ! { find_session "$ref" 2>/dev/null && [[ $pane == "$target" ]]; }; then
-      pause 'ccmon: the session is gone'
+    if [[ -z ${TMUX_CCMON_VM-} ]] && ! { find_session "$ref" 2>/dev/null && [[ $pane == "$target" ]]; }; then
+      pause 'tmux-ccmon: the session is gone'
       break
     fi
     # Copy mode would take the keys itself.
@@ -675,10 +675,10 @@ ui() {
   # shellcheck disable=SC2064
   trap "rm -rf $(printf '%q' "$tmp")" EXIT
   # The bindings reach these through the environment, so no path has to be quoted into them.
-  CCMON_SELF=$(readlink -f "${BASH_SOURCE[0]}")
-  export CCMON_SELF CCMON_UI_DIR=$tmp CCMON_VM=${1-} CCMON_POPUP=${2-}
+  TMUX_CCMON_SELF=$(readlink -f "${BASH_SOURCE[0]}")
+  export TMUX_CCMON_SELF TMUX_CCMON_UI_DIR=$tmp TMUX_CCMON_VM=${1-} TMUX_CCMON_POPUP=${2-}
   # shellcheck disable=SC2016
-  show_footer='transform-footer:"$CCMON_SELF" footer {4..}'
+  show_footer='transform-footer:"$TMUX_CCMON_SELF" footer {4..}'
   # The user's fzf defaults could rebind keys or turn the query input back on.
   unset FZF_DEFAULT_OPTS FZF_DEFAULT_OPTS_FILE
   # shellcheck disable=SC2016
@@ -687,12 +687,12 @@ ui() {
     --header="$(title)" --footer="$HELP" \
     --bind 'j:down,k:up,q:abort' \
     --bind "load,focus,resize:$show_footer" \
-    --bind 'load:+transform-header:"$CCMON_SELF" header' \
-    --bind 'every(2):bg-transform:"$CCMON_SELF" refresh "$CCMON_UI_DIR/rows"' \
-    --bind 'r:bg-transform:"$CCMON_SELF" refresh "$CCMON_UI_DIR/rows"' \
-    --bind 'p:execute("$CCMON_SELF" reply {1} {2} {3})+bg-transform:"$CCMON_SELF" refresh "$CCMON_UI_DIR/rows"' \
-    --bind 'enter:transform:"$CCMON_SELF" enter {1} {2}' \
-    --bind 'double-click:transform:"$CCMON_SELF" enter {1} {2}'
+    --bind 'load:+transform-header:"$TMUX_CCMON_SELF" header' \
+    --bind 'every(2):bg-transform:"$TMUX_CCMON_SELF" refresh "$TMUX_CCMON_UI_DIR/rows"' \
+    --bind 'r:bg-transform:"$TMUX_CCMON_SELF" refresh "$TMUX_CCMON_UI_DIR/rows"' \
+    --bind 'p:execute("$TMUX_CCMON_SELF" reply {1} {2} {3})+bg-transform:"$TMUX_CCMON_SELF" refresh "$TMUX_CCMON_UI_DIR/rows"' \
+    --bind 'enter:transform:"$TMUX_CCMON_SELF" enter {1} {2}' \
+    --bind 'double-click:transform:"$TMUX_CCMON_SELF" enter {1} {2}'
   # 130 is fzf's status for quitting without a selection.
   [[ $? -eq 130 ]]
 }
@@ -726,18 +726,18 @@ find_session() {
     [[ -n $pid ]] && ! claude_alive "$pid" "$start" && continue
     return 0
   done
-  echo "ccmon: no session for $ref" >&2
+  echo "tmux-ccmon: no session for $ref" >&2
   return 1
 }
 
 jump() {
   local id socket pane target
-  [[ $# -eq 1 ]] || { echo 'usage: ccmon jump %PANE | SESSION_ID' >&2; return 2; }
-  [[ -n $TMUX ]] || { echo 'ccmon: jump needs to run inside tmux' >&2; return 1; }
+  [[ $# -eq 1 ]] || { echo 'usage: tmux-ccmon jump %PANE | SESSION_ID' >&2; return 2; }
+  [[ -n $TMUX ]] || { echo 'tmux-ccmon: jump needs to run inside tmux' >&2; return 1; }
   find_session "$1" || return
-  [[ -n $socket && -n $pane ]] || { echo "ccmon: $1 was not started in tmux" >&2; return 1; }
-  [[ $socket == "${TMUX%%,*}" ]] || { echo "ccmon: $1 is on another tmux server: $socket" >&2; return 1; }
-  find_pane "$socket" "$pane" || { echo "ccmon: pane $pane is gone" >&2; return 1; }
+  [[ -n $socket && -n $pane ]] || { echo "tmux-ccmon: $1 was not started in tmux" >&2; return 1; }
+  [[ $socket == "${TMUX%%,*}" ]] || { echo "tmux-ccmon: $1 is on another tmux server: $socket" >&2; return 1; }
+  find_pane "$socket" "$pane" || { echo "tmux-ccmon: pane $pane is gone" >&2; return 1; }
   # -Z leaves a zoomed window zoomed.
   tmux switch-client -Z -t "$pane"
 }
@@ -745,19 +745,19 @@ jump() {
 name() {
   local ref='' id socket pane
   [[ ${1-} == -t ]] && { ref=${2-}; shift 2; }
-  [[ $# -eq 1 ]] || { echo 'usage: ccmon name [-t %PANE | -t SESSION_ID] NAME' >&2; return 2; }
+  [[ $# -eq 1 ]] || { echo 'usage: tmux-ccmon name [-t %PANE | -t SESSION_ID] NAME' >&2; return 2; }
   if [[ -z $ref ]]; then
     # The calling claude identifies the session even where there is no tmux pane.
     ref=$(claude_ancestor) && find_session "$ref" 2>/dev/null || ref=${TMUX_PANE-}
   fi
-  [[ -n $ref ]] || { echo 'ccmon: run this from a Claude session or its pane, or pass -t' >&2; return 2; }
+  [[ -n $ref ]] || { echo 'tmux-ccmon: run this from a Claude session or its pane, or pass -t' >&2; return 2; }
   find_session "$ref" || return
   # shellcheck disable=SC2016
   update "$id" '.task_name = $name' --arg name "$1"
 }
 
 # With --vm this machine only displays, and keeps no state of its own.
-[[ ${1-} == ui && ${2-} == --vm || -n ${CCMON_VM-} ]] || mkdir -p "$DIR/sessions" "$DIR/locks" || exit
+[[ ${1-} == ui && ${2-} == --vm || -n ${TMUX_CCMON_VM-} ]] || mkdir -p "$DIR/sessions" "$DIR/locks" || exit
 case ${1-} in
   ui)
     shift
@@ -768,7 +768,7 @@ case ${1-} in
     elif [[ $# -eq 2 && $1 == --vm && -n $2 ]]; then
       ui "$2" "$popup"
     else
-      echo 'usage: ccmon ui [--popup] [--vm LIMA_INSTANCE]' >&2
+      echo 'usage: tmux-ccmon ui [--popup] [--vm LIMA_INSTANCE]' >&2
       exit 2
     fi
     ;;
@@ -782,5 +782,5 @@ case ${1-} in
   reply) TMUX=${TMUX-} reply "${2-}" "${3-}" "${4-}" ;;
   name) shift; TMUX=${TMUX-} name "$@" ;;
   jump) shift; TMUX=${TMUX-} jump "$@" ;;
-  *) echo 'usage: ccmon ui | ccmon list | ccmon name [-t TARGET] NAME | ccmon jump TARGET' >&2; exit 2 ;;
+  *) echo 'usage: tmux-ccmon ui | tmux-ccmon list | tmux-ccmon name [-t TARGET] NAME | tmux-ccmon jump TARGET' >&2; exit 2 ;;
 esac

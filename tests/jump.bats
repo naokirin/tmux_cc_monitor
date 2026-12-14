@@ -5,7 +5,7 @@
 setup() {
   export AGENT_MONITOR_STATE_DIR=$BATS_TEST_TMPDIR/state
   unset TMUX TMUX_PANE
-  CCMON=$BATS_TEST_DIRNAME/../bin/ccmon
+  CCMON=$BATS_TEST_DIRNAME/../bin/tmux-ccmon
   SOCK=$BATS_TEST_TMPDIR/sock
   OUTER=$BATS_TEST_TMPDIR/outer
   mkdir -p "$AGENT_MONITOR_STATE_DIR/sessions" "$AGENT_MONITOR_STATE_DIR/locks"
@@ -86,7 +86,7 @@ where() { t display -p -t "$1" '#{session_name} #{window_id} #{pane_id}'; }
   for ref in nope gone foreign none; do
     run jump "$ref"
     [ "$status" -eq 1 ]
-    [[ "$output" == ccmon:* ]]
+    [[ "$output" == tmux-ccmon:* ]]
   done
   [ "$(viewing)" = "$before" ]
 }

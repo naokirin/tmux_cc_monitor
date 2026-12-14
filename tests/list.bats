@@ -3,7 +3,7 @@
 setup() {
   export AGENT_MONITOR_STATE_DIR=$BATS_TEST_TMPDIR/state
   unset TMUX TMUX_PANE
-  CCMON=$BATS_TEST_DIRNAME/../bin/ccmon
+  CCMON=$BATS_TEST_DIRNAME/../bin/tmux-ccmon
   SOCK=$BATS_TEST_TMPDIR/sock
   SESSIONS=$AGENT_MONITOR_STATE_DIR/sessions
   mkdir -p "$SESSIONS" "$AGENT_MONITOR_STATE_DIR/locks"

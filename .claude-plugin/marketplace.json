@@ -1,6 +1,6 @@
 {
   "name": "tmux-cc-monitor",
-  "description": "ccmon: a tmux monitor for Claude Code sessions",
+  "description": "tmux-ccmon: a tmux monitor for Claude Code sessions",
   "owner": { "name": "naokirin" },
-  "plugins": [{ "name": "ccmon", "source": "./", "description": "Session monitor hooks" }]
+  "plugins": [{ "name": "tmux-ccmon", "source": "./", "description": "Session monitor hooks" }]
 }

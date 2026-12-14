@@ -30,13 +30,13 @@ tmux で並行して動かしている Claude Code セッションを一覧表�
   j/k: select  enter: jump  p: reply  r: refresh  q: quit
 ```
 
-Claude Code の hook がセッションの状態をファイルに記録し、`ccmon` がそれを読みます。常駐プロセスや DB はありません。
+Claude Code の hook がセッションの状態をファイルに記録し、`tmux-ccmon` がそれを読みます。常駐プロセスや DB はありません。
 
 ## 必要なもの
 
 - Linux（プロセスの確認に `/proc` を使うため、macOS では Lima などの VM 内で使います）
 - Bash 5、tmux、jq、flock、git、column（util-linux）
-- fzf（`ccmon ui` で使います。0.75 で確認しています。`every()` と `--id-nth` がない版では動きません）
+- fzf（`tmux-ccmon ui` で使います。0.75 で確認しています。`every()` と `--id-nth` がない版では動きません）
 
 確認した環境は Claude Code 2.1.337、tmux 3.6、jq 1.8.2 です。
 
@@ -51,7 +51,7 @@ claude --plugin-dir "$PWD"
 別の window で一覧を開きます。
 
 ```bash
-bin/ccmon ui
+bin/tmux-ccmon ui
 ```
 
 記録は `~/.local/state/agent-monitor/` に作られます。不要になったら、このディレクトリを削除してください。
@@ -63,42 +63,42 @@ bin/ccmon ui
 1. 設定をバックアップします。
 
    ```bash
-   cp ~/.claude/settings.json ~/.claude/settings.json.before-ccmon
+   cp ~/.claude/settings.json ~/.claude/settings.json.before-tmux-ccmon
    ```
 
 2. plugin を導入します。
 
    ```bash
    claude plugin marketplace add "$PWD"
-   claude plugin install ccmon@tmux-cc-monitor
+   claude plugin install tmux-ccmon@tmux-cc-monitor
    ```
 
-3. `ccmon` コマンドを `PATH` の通った場所にリンクします。
+3. `tmux-ccmon` コマンドを `PATH` の通った場所にリンクします。
 
    ```bash
-   ln -s "$PWD/bin/ccmon" ~/.local/bin/ccmon
+   ln -s "$PWD/bin/tmux-ccmon" ~/.local/bin/tmux-ccmon
    ```
 
 4. 設定の変化が想定どおりか確認します。
 
    ```bash
-   diff <(jq -S . ~/.claude/settings.json.before-ccmon) <(jq -S . ~/.claude/settings.json)
+   diff <(jq -S . ~/.claude/settings.json.before-tmux-ccmon) <(jq -S . ~/.claude/settings.json)
    ```
 
-   差分が `extraKnownMarketplaces.tmux-cc-monitor` と `enabledPlugins["ccmon@tmux-cc-monitor"]` の追加だけなら正常です。それ以外の変化があれば、バックアップから戻してください。
+   差分が `extraKnownMarketplaces.tmux-cc-monitor` と `enabledPlugins["tmux-ccmon@tmux-cc-monitor"]` の追加だけなら正常です。それ以外の変化があれば、バックアップから戻してください。
 
 導入で変わるもの:
 
-- `~/.claude/settings.json` に `extraKnownMarketplaces.tmux-cc-monitor` と `enabledPlugins["ccmon@tmux-cc-monitor"]` が追加されます。登録済みの hook は変更されず、ccmon の hook は並んで実行されます。
+- `~/.claude/settings.json` に `extraKnownMarketplaces.tmux-cc-monitor` と `enabledPlugins["tmux-ccmon@tmux-cc-monitor"]` が追加されます。登録済みの hook は変更されず、tmux-ccmon の hook は並んで実行されます。
 - `~/.claude/plugins/` に plugin の情報とリポジトリのコピーが作られます。コピーには gitignore 対象のファイル（`tmp/` など）も含まれます。
 - すべてのプロジェクトのセッションが記録対象になります。
-- plugin が有効な間は、Claude の Bash の `PATH` にも `ccmon` が入ります。
+- plugin が有効な間は、Claude の Bash の `PATH` にも `tmux-ccmon` が入ります。
 
 リポジトリを移動すると plugin とリンクが壊れます。移動する場合は、削除してから導入し直してください。
 
 ## 導入後の確認
 
-`ccmon` は、確認用のセッションと同じ tmux サーバーで実行します。導入前から起動している Claude Code は一覧に出ないので、起動し直してください。
+`tmux-ccmon` は、確認用のセッションと同じ tmux サーバーで実行します。導入前から起動している Claude Code は一覧に出ないので、起動し直してください。
 
 ### 準備
 
@@ -106,7 +106,7 @@ tmux の window を 3 つ使います。
 
 | window | 実行するもの |
 |---|---|
-| monitor | `ccmon ui` |
+| monitor | `tmux-ccmon ui` |
 | A | 任意のリポジトリで `claude` |
 | B | 別のリポジトリで `claude` |
 
@@ -119,7 +119,7 @@ claude --permission-mode default --settings '{"permissions":{"ask":["Bash(touch:
 monitor の window は次のコマンドでも作れます。
 
 ```bash
-tmux new-window -n agent-monitor 'ccmon ui'
+tmux new-window -n agent-monitor 'tmux-ccmon ui'
 ```
 
 ### 手順
@@ -131,15 +131,15 @@ tmux new-window -n agent-monitor 'ccmon ui'
 | 1 | A と B を起動する | 2 行表示され、リポジトリ名と開始日時が正しい。STATUS は Idle |
 | 2 | A でプロンプトを送る | A が Working になり、SUMMARY にプロンプトの先頭が出る |
 | 3 | A の応答が終わるのを待つ | Waiting になる |
-| 4 | A で `! ccmon name 確認用` を実行する | TASK が「確認用」になる |
-| 5 | A に `Run exactly this bash command: touch tmp/ccmon-check` と送り、確認画面のままにする | `*Needs Input` になる |
+| 4 | A で `! tmux-ccmon name 確認用` を実行する | TASK が「確認用」になる |
+| 5 | A に `Run exactly this bash command: touch tmp/tmux-ccmon-check` と送り、確認画面のままにする | `*Needs Input` になる |
 | 6 | 承認する | Working に戻り、応答後に Waiting になる |
 | 7 | A に長い文章を書かせ、途中で Esc を押す | Waiting（出力前に押した場合は Idle）になる |
 | 8 | monitor で B の行を選び、Enter を押す | B の pane に移動する。monitor は動いたまま |
 | 9 | B で `/exit` する | B の行が消える |
 | 10 | A の window を閉じる | A の行が消える |
 
-手順 6 で作られる `tmp/ccmon-check` は削除してかまいません。`tmp/` がないリポジトリでは `touch ccmon-check` にしてください。
+手順 6 で作られる `tmp/tmux-ccmon-check` は削除してかまいません。`tmp/` がないリポジトリでは `touch tmux-ccmon-check` にしてください。
 
 ### hook の実行元の確認
 
@@ -155,7 +155,7 @@ jq -r .hook_path ~/.local/state/agent-monitor/sessions/*.json
 
 | 症状 | 確認すること |
 |---|---|
-| 一覧に何も出ない | `claude plugin list` で ccmon が enabled か。Claude Code を導入後に起動したか |
+| 一覧に何も出ない | `claude plugin list` で tmux-ccmon が enabled か。Claude Code を導入後に起動したか |
 | 状態ファイルが作られない | `ls ~/.local/state/agent-monitor/sessions/`。`jq` と `flock` が Claude Code の `PATH` にあるか |
 | Enter で移動しない | monitor の下部に理由が出ます。monitor と対象が同じ tmux サーバーにあるか |
 | TARGET が `-` | Claude Code を tmux の外で起動しています |
@@ -165,33 +165,33 @@ jq -r .hook_path ~/.local/state/agent-monitor/sessions/*.json
 Claude Code は Lima の VM で動かし、tmux は Mac で動かす構成です。状態の収集は VM で行い、一覧の表示と移動は Mac で行います。
 
 ```text
-Mac (tmux)                                    VM
- pane %5: limactl shell ──CCMON_HOST_PANE=%5──▶ claude → hook が %5 を記録
- pane monitor: ccmon ui --vm ──limactl shell──▶ ccmon rows
+Mac (tmux)                                           VM
+ pane %5: limactl shell ──TMUX_CCMON_HOST_PANE=%5──▶ claude → hook が %5 を記録
+ pane monitor: tmux-ccmon ui --vm ──limactl shell──▶ tmux-ccmon rows
 ```
 
 ### 準備
 
-1. VM で、上の[導入](#導入)を済ませます。Mac からは VM の `~/.local/bin/ccmon` を呼びます。
+1. VM で、上の[導入](#導入)を済ませます。Mac からは VM の `~/.local/bin/tmux-ccmon` を呼びます。
 
 2. Mac に Bash 5、tmux、fzf があることを確認します（jq と flock は Mac には不要です）。
 
 3. Mac の `~/.zshrc` に、VM に入る関数を追加します。`localdev` は VM のインスタンス名（`limactl list` で確認）に置き換えてください。
 
    ```bash
-   vm() { limactl shell localdev env CCMON_HOST_PANE="$TMUX_PANE" zsh -l; }
+   vm() { limactl shell localdev env TMUX_CCMON_HOST_PANE="$TMUX_PANE" zsh -l; }
    ```
 
-4. Mac で `ccmon` を `PATH` の通った場所にリンクします。リポジトリが VM と共有されていれば、同じものを使えます。
+4. Mac で `tmux-ccmon` を `PATH` の通った場所にリンクします。リポジトリが VM と共有されていれば、同じものを使えます。
 
    ```bash
-   ln -s <Mac から見たこのリポジトリのパス>/bin/ccmon ~/.local/bin/ccmon
+   ln -s <Mac から見たこのリポジトリのパス>/bin/tmux-ccmon ~/.local/bin/tmux-ccmon
    ```
 
 5. Mac の tmux で、モニター用の window を開きます。
 
    ```bash
-   tmux new-window -n agent-monitor 'ccmon ui --vm localdev || read'
+   tmux new-window -n agent-monitor 'tmux-ccmon ui --vm localdev || read'
    ```
 
    `|| read` は、起動に失敗したときに window が閉じず、エラーを読めるようにするためのものです。
@@ -202,7 +202,7 @@ Claude Code は `vm` で入ったシェルから起動してください。起�
 
 | # | 操作 | 期待する結果 |
 |---|---|---|
-| 1 | Mac の tmux の pane で `vm` を実行し、`echo $CCMON_HOST_PANE` を実行する | `%5` のような値が出る |
+| 1 | Mac の tmux の pane で `vm` を実行し、`echo $TMUX_CCMON_HOST_PANE` を実行する | `%5` のような値が出る |
 | 2 | そのまま `claude` を起動する | monitor に行が増え、TARGET が手順 1 の値になる |
 | 3 | monitor でその行を選び、Enter を押す | Claude の pane に移動する |
 | 4 | Claude にプロンプトを送り、応答を待つ | Working、Waiting と変わる |
@@ -214,22 +214,22 @@ Claude Code は `vm` で入ったシェルから起動してください。起�
 
 - 応答が出る前に Esc を押した場合は、VM から画面を確認できないため、次の操作まで Working のままになります。
 - TARGET は `%5` のような pane ID で表示します。
-- `ccmon jump` は使えません。移動は `ccmon ui --vm` から行います。
+- `tmux-ccmon jump` は使えません。移動は `tmux-ccmon ui --vm` から行います。
 - 1 つの VM と 1 つの Mac 側 tmux サーバーを想定しています。
 
 ## 使い方
 
 | コマンド | 内容 |
 |---|---|
-| `ccmon ui` | 対話的な一覧。2 秒ごとに更新します |
-| `ccmon ui --popup` | 同じ一覧で、pane に移動すると終了します（[popup で呼び出す](#popup-で呼び出す)） |
-| `ccmon ui --vm 名前` | Lima の VM のセッションを一覧表示し、ホストの tmux の pane に移動します |
-| `ccmon list` | 一覧を 1 回だけ表示します |
-| `ccmon name 名前` | 実行元の Claude Code か、現在の pane のセッションに名前を付けます |
-| `ccmon name -t %3 名前` | pane ID かセッション ID を指定して名前を付けます |
-| `ccmon jump %3` | pane ID かセッション ID の pane に移動します |
+| `tmux-ccmon ui` | 対話的な一覧。2 秒ごとに更新します |
+| `tmux-ccmon ui --popup` | 同じ一覧で、pane に移動すると終了します（[popup で呼び出す](#popup-で呼び出す)） |
+| `tmux-ccmon ui --vm 名前` | Lima の VM のセッションを一覧表示し、ホストの tmux の pane に移動します |
+| `tmux-ccmon list` | 一覧を 1 回だけ表示します |
+| `tmux-ccmon name 名前` | 実行元の Claude Code か、現在の pane のセッションに名前を付けます |
+| `tmux-ccmon name -t %3 名前` | pane ID かセッション ID を指定して名前を付けます |
+| `tmux-ccmon jump %3` | pane ID かセッション ID の pane に移動します |
 
-`ccmon ui` のキー操作:
+`tmux-ccmon ui` のキー操作:
 
 | キー | 操作 |
 |---|---|
@@ -247,7 +247,7 @@ SUMMARY は直近のプロンプトの先頭です。
 
 `*Needs Input` の間は、SUMMARY にプロンプトの代わりに待っている内容を表示します。
 
-権限確認を承認した瞬間に発火する hook はありません。そのため `ccmon` は pane（`--vm` の場合はホストの pane）の末尾 3 行を読み、`esc to interrupt` があれば承認済みとみなして Working を表示します。次の場合は、ツールが終わるまで `*Needs Input` のままです。
+権限確認を承認した瞬間に発火する hook はありません。そのため `tmux-ccmon` は pane（`--vm` の場合はホストの pane）の末尾 3 行を読み、`esc to interrupt` があれば承認済みとみなして Working を表示します。次の場合は、ツールが終わるまで `*Needs Input` のままです。
 
 - 入力欄に文字がある（`esc to interrupt` が消えます）
 
@@ -261,7 +261,7 @@ SUMMARY は直近のプロンプトの先頭です。
 
 STARTED は開始日時、UPDATED はメインの agent の最後のイベント日時です。当日は時刻だけを表示します。
 
-`ccmon ui` の下側（画面の約 6 割）には、選択中のセッションの詳細を表示します。取得できない項目は省略します。
+`tmux-ccmon ui` の下側（画面の約 6 割）には、選択中のセッションの詳細を表示します。取得できない項目は省略します。
 
 | 項目 | 内容 |
 |---|---|
@@ -277,9 +277,9 @@ STARTED は開始日時、UPDATED はメインの agent の最後のイベント
 
 Title、Tool、Reply、Model と全文に近い Prompt は、表示のたびに transcript の末尾 200 行から読みます。transcript の形式は Claude Code の内部仕様なので、更新で表示されなくなる可能性があります。項目が収まらない場合は、Reply 以外の長い値、Reply の順に行数を減らし、それでも収まらなければ下の項目から切り捨てます。
 
-`ccmon ui` の上部にはツール名、`.claude-plugin/plugin.json` のバージョン、状態ごとのセッション数（0 件の状態は省略）を、下部には Plan の使用率（5 時間枠と 1 週間枠）とリセット日時を表示します。
+`tmux-ccmon ui` の上部にはツール名、`.claude-plugin/plugin.json` のバージョン、状態ごとのセッション数（0 件の状態は省略）を、下部には Plan の使用率（5 時間枠と 1 週間枠）とリセット日時を表示します。
 
-- `ccmon ui` の表示中にキャッシュが 5 分以上古くなると、`claude -p /usage` を裏で実行して更新します（[使用率の自動更新](#使用率の自動更新)）。
+- `tmux-ccmon ui` の表示中にキャッシュが 5 分以上古くなると、`claude -p /usage` を裏で実行して更新します（[使用率の自動更新](#使用率の自動更新)）。
 - 値は Claude Code が `~/.claude.json`（`CLAUDE_CONFIG_DIR` を設定している場合はその中の `.claude.json`）にキャッシュしたものです。`as of` はキャッシュの取得日時で、現在の使用率とは差があることがあります。
 - 取得後にリセット日時を過ぎた枠は `--` と表示します。
 - キャッシュがない場合は、行ごと表示しません。
@@ -310,22 +310,22 @@ Title、Tool、Reply、Model と全文に近い Prompt は、表示のたびに 
 tmux の popup（3.2 以降の `display-popup`）は、今の画面の上に重ねて表示する一時的な小窓です。`~/.tmux.conf` に次の行を書くと、`prefix` + `C-g` で一覧を開けます。
 
 ```tmux
-bind C-g display-popup -EE -w 90% -h 90% '~/.local/bin/ccmon ui --popup'
+bind C-g display-popup -EE -w 90% -h 90% '~/.local/bin/tmux-ccmon ui --popup'
 ```
 
-pane を選んで Enter を押すと、移動して popup を閉じます。移動せずに閉じる場合は `q` です。起動に失敗した場合は、エラーを読めるように popup が残ります（`Esc` で閉じます）。`--vm` と併用する場合は `ccmon ui --popup --vm 名前` の順で指定します。
+pane を選んで Enter を押すと、移動して popup を閉じます。移動せずに閉じる場合は `q` です。起動に失敗した場合は、エラーを読めるように popup が残ります（`Esc` で閉じます）。`--vm` と併用する場合は `tmux-ccmon ui --popup --vm 名前` の順で指定します。
 
 ### 使用率の自動更新
 
-通常の会話ではキャッシュが更新されないことがあるため、`ccmon` から更新します。
+通常の会話ではキャッシュが更新されないことがあるため、`tmux-ccmon` から更新します。
 
 - モデルは呼び出しません。
 - hook と MCP サーバーを無効にし、会話を保存せずに実行するので、一覧には表示されません。
-- 間隔は環境変数 `CCMON_USAGE_INTERVAL`（秒、既定は 300）で変えられます。`0` で無効になります。`--vm` の場合は VM 側の値が使われます。
+- 間隔は環境変数 `TMUX_CCMON_USAGE_INTERVAL`（秒、既定は 300）で変えられます。`0` で無効になります。`--vm` の場合は VM 側の値が使われます。
 - キャッシュがない場合（API キーで使っている場合など）は実行しません。
 - `claude` は `PATH`、次に `~/.local/bin/claude` から探します。`--vm` で更新されない場合は、VM の `~/.local/bin/claude` にリンクしてください。
 
-TASK は `ccmon name` で付けた名前、`claude --name` か `/rename` の名前、`Unknown` の順で表示します。
+TASK は `tmux-ccmon name` で付けた名前、`claude --name` か `/rename` の名前、`Unknown` の順で表示します。
 
 | STATUS | 意味 |
 |---|---|
@@ -350,13 +350,13 @@ Background の間は、下側の Status に task の種類と説明を表示し�
 - 直近のプロンプトの先頭 60 文字
 - 入力待ちの間は、待っている内容の先頭 60 文字（[表示する内容](#使い方)）
 - background task の種類と、説明の先頭 60 文字（説明がコマンドと同じ場合は種類だけ）
-- セッション名と、`ccmon name` で付けた名前
+- セッション名と、`tmux-ccmon name` で付けた名前
 - 作業ディレクトリ、リポジトリ名、transcript と hook のパス
 - tmux の pane とソケット、Claude のプロセス ID
 
 Plan の使用率は `.claude.json` から表示のたびに読み、状態ファイルには保存しません。
 
-プロンプトの全文、実行するコマンド、ツールの出力は状態ファイルに保存しません。`ccmon ui` は詳細表示のために、transcript から読んだプロンプトとツール入力の先頭 300 文字、応答の末尾 1000 文字までを、終了するまで一時ディレクトリ（所有者だけが読めます）に置きます。`--vm` の場合は Mac の一時ディレクトリです。保存先は環境変数 `AGENT_MONITOR_STATE_DIR` で変えられます。この場合は、Claude Code と `ccmon` の両方に設定してください。
+プロンプトの全文、実行するコマンド、ツールの出力は状態ファイルに保存しません。`tmux-ccmon ui` は詳細表示のために、transcript から読んだプロンプトとツール入力の先頭 300 文字、応答の末尾 1000 文字までを、終了するまで一時ディレクトリ（所有者だけが読めます）に置きます。`--vm` の場合は Mac の一時ディレクトリです。保存先は環境変数 `AGENT_MONITOR_STATE_DIR` で変えられます。この場合は、Claude Code と `tmux-ccmon` の両方に設定してください。
 
 ## 更新
 
@@ -365,22 +365,22 @@ Plan の使用率は `.claude.json` から表示のたびに読み、状態フ�
 | 実行元 | 更新方法 |
 |---|---|
 | このリポジトリ | `git pull` などで更新し、Claude Code を起動し直します。作業中の変更も、そのまま次のセッションに反映されます |
-| `~/.claude/plugins/cache/` 配下 | `.claude-plugin/plugin.json` の `version` を上げ、`claude plugin update ccmon@tmux-cc-monitor` を実行して起動し直します |
+| `~/.claude/plugins/cache/` 配下 | `.claude-plugin/plugin.json` の `version` を上げ、`claude plugin update tmux-ccmon@tmux-cc-monitor` を実行して起動し直します |
 
-`ccmon` コマンドはリンクなので、リポジトリの内容がすぐに反映されます。hook がキャッシュから実行される場合は、hook と `ccmon` の版がずれることがあります。状態ファイルの形式が変わる更新では、必ず `claude plugin update` も実行してください。
+`tmux-ccmon` コマンドはリンクなので、リポジトリの内容がすぐに反映されます。hook がキャッシュから実行される場合は、hook と `tmux-ccmon` の版がずれることがあります。状態ファイルの形式が変わる更新では、必ず `claude plugin update` も実行してください。
 
 ## 削除
 
 ```bash
-claude plugin uninstall ccmon@tmux-cc-monitor
+claude plugin uninstall tmux-ccmon@tmux-cc-monitor
 claude plugin marketplace remove tmux-cc-monitor
-rm ~/.local/bin/ccmon
+rm ~/.local/bin/tmux-ccmon
 rm -r ~/.local/state/agent-monitor
 ```
 
 使用率の自動更新を使った場合は、`~/.claude/projects/` に `agent-monitor` で終わる空のディレクトリが残ることがあります。
 
-設定を戻しきれない場合は、`~/.claude/settings.json.before-ccmon` と見比べてください。バックアップを上書きで戻すと、導入後に加えた設定も失われます。
+設定を戻しきれない場合は、`~/.claude/settings.json.before-tmux-ccmon` と見比べてください。バックアップを上書きで戻すと、導入後に加えた設定も失われます。
 
 ## 制限
 
@@ -389,7 +389,7 @@ rm -r ~/.local/state/agent-monitor
 - 画面に時計などが常に表示される設定では、出力前の中断が Working のままになります。次の操作で正しい状態に戻ります。
 - 同じ tmux サーバーに複数のクライアントを attach した場合は、最後に操作したクライアントが移動する想定です（未確認）。
 - hook の導入前から起動しているセッションは検出しません。
-- Plan の使用率のキャッシュは Claude Code の内部仕様です。更新で表示されなくなる可能性があります。通常の会話では更新されないことがあり、`ccmon ui` は `/usage` の実行で更新します。
+- Plan の使用率のキャッシュは Claude Code の内部仕様です。更新で表示されなくなる可能性があります。通常の会話では更新されないことがあり、`tmux-ccmon ui` は `/usage` の実行で更新します。
 
 ## 開発
 
@@ -397,7 +397,7 @@ rm -r ~/.local/state/agent-monitor
 
 ```bash
 bats tests
-shellcheck bin/ccmon hooks/ccmon-hook
+shellcheck bin/tmux-ccmon hooks/tmux-ccmon-hook
 ```
 
 `main` への push と pull request では、GitHub Actions（`.github/workflows/test.yml`）が同じ 2 つを実行します。

@@ -3,15 +3,15 @@
 # A stand-in limactl runs the "VM" command locally, with its own HOME and state directory.
 # The tmux server under test plays the host.
 setup() {
-  unset TMUX TMUX_PANE CCMON_VM CLAUDE_CONFIG_DIR
-  export CCMON_USAGE_INTERVAL=0
-  CCMON=$(readlink -f "$BATS_TEST_DIRNAME/../bin/ccmon")
+  unset TMUX TMUX_PANE TMUX_CCMON_VM CLAUDE_CONFIG_DIR
+  export TMUX_CCMON_USAGE_INTERVAL=0
+  CCMON=$(readlink -f "$BATS_TEST_DIRNAME/../bin/tmux-ccmon")
   SOCK=$BATS_TEST_TMPDIR/sock
   OUTER=$BATS_TEST_TMPDIR/outer
   VM=$BATS_TEST_TMPDIR/vm
   SESSIONS=$VM/state/sessions
   mkdir -p "$SESSIONS" "$VM/state/locks" "$VM/home/.local/bin" "$BATS_TEST_TMPDIR/bin"
-  ln -s "$CCMON" "$VM/home/.local/bin/ccmon"
+  ln -s "$CCMON" "$VM/home/.local/bin/tmux-ccmon"
   cat >"$BATS_TEST_TMPDIR/bin/limactl" <<SH
 #!/bin/sh
 [ -e "$VM/down" ] && exit 1
@@ -120,8 +120,8 @@ viewing() { t display -p -c "$(t list-clients -F '#{client_name}')" '#{pane_id}'
   # Bypasses the VM's own cleanup, as a VM that is not to be trusted would.
   printf '#!/bin/sh\nprintf "a\\t%%%%1\\tevil\\033]0;title\\007done\\n"\n' >"$VM/home/evil"
   chmod +x "$VM/home/evil"
-  ln -sfn "$VM/home/evil" "$VM/home/.local/bin/ccmon"
-  output=$(PATH="$BATS_TEST_TMPDIR/bin:$PATH" CCMON_VM=testvm "$CCMON" refresh "$BATS_TEST_TMPDIR/rows")
+  ln -sfn "$VM/home/evil" "$VM/home/.local/bin/tmux-ccmon"
+  output=$(PATH="$BATS_TEST_TMPDIR/bin:$PATH" TMUX_CCMON_VM=testvm "$CCMON" refresh "$BATS_TEST_TMPDIR/rows")
   [[ "$output" == reload-sync:* ]]
   grep -q 'evil]0;titledone' "$BATS_TEST_TMPDIR/rows"
   ! grep -q $'[\033\007]' "$BATS_TEST_TMPDIR/rows"

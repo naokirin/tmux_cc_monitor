@@ -3,11 +3,11 @@
 setup() {
   export AGENT_MONITOR_STATE_DIR=$BATS_TEST_TMPDIR/state
   unset TMUX TMUX_PANE
-  CCMON=$BATS_TEST_DIRNAME/../bin/ccmon
+  CCMON=$BATS_TEST_DIRNAME/../bin/tmux-ccmon
   SOCK=$BATS_TEST_TMPDIR/sock
   OUTER=$BATS_TEST_TMPDIR/outer
   SESSIONS=$AGENT_MONITOR_STATE_DIR/sessions
-  export CCMON_USAGE_INTERVAL=0
+  export TMUX_CCMON_USAGE_INTERVAL=0
   export CLAUDE_CONFIG_DIR=$BATS_TEST_TMPDIR/claude
   mkdir -p "$CLAUDE_CONFIG_DIR"
   mkdir -p "$SESSIONS" "$AGENT_MONITOR_STATE_DIR/locks"
@@ -124,7 +124,7 @@ key() { t send-keys -t "$UI" "$1"; }
   rm "$SESSIONS/a.json"
   for _ in $(seq 100); do screen | grep -q repo-a || break; sleep 0.1; done
   key Enter
-  wait_screen 'usage: ccmon jump\|no session'
+  wait_screen 'usage: tmux-ccmon jump\|no session'
   screen | grep -q REPOSITORY
 }
 

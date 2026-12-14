@@ -5,8 +5,8 @@
 ## 構成
 
 ```text
-bin/ccmon          # list / ui / jump / name
-hooks/ccmon-hook   # stdin の JSON を状態ファイルに反映
+bin/tmux-ccmon          # list / ui / jump / name
+hooks/tmux-ccmon-hook   # stdin の JSON を状態ファイルに反映
 tests/             # bats テスト（fixture JSON を入力にする）
 ```
 
@@ -47,12 +47,12 @@ tests/             # bats テスト（fixture JSON を入力にする）
 
 どちらも公開仕様ではないので、読めない場合は状態を変えない。
 
-権限の承認でも Hook は発火しない（次は完了後の `PostToolUse`）。Needs Input のセッションは、画面の末尾 3 行に `esc to interrupt` があれば Working と表示する。確認ダイアログの末尾は `esc to cancel`。状態ファイルは変えず、読み違いが次の更新で直るようにする。VM 構成では画面がホストにしかないため、ホストが作業中と読んだ pane を `CCMON_WORKING_PANES` で VM に伝える。
+権限の承認でも Hook は発火しない（次は完了後の `PostToolUse`）。Needs Input のセッションは、画面の末尾 3 行に `esc to interrupt` があれば Working と表示する。確認ダイアログの末尾は `esc to cancel`。状態ファイルは変えず、読み違いが次の更新で直るようにする。VM 構成では画面がホストにしかないため、ホストが作業中と読んだ pane を `TMUX_CCMON_WORKING_PANES` で VM に伝える。
 transcript の時刻は小数秒付きで、jq の `fromdateiso8601` に渡す前に小数部を落とす。`last_event_at` は小数付きの epoch 秒で保存する。
 
 ## Task Name と Summary
 
-- Task Name: `ccmon name` で付けた名前、次に `session_title`（`--name` / `/rename`）、どちらもなければ Unknown。
+- Task Name: `tmux-ccmon name` で付けた名前、次に `session_title`（`--name` / `/rename`）、どちらもなければ Unknown。
 - Summary: 直近プロンプトの先頭 60 文字程度だけを保存する。システムが自動で送る通知は除く。Needs Input の間の一覧では、待っている内容を代わりに表示する。
 
 ## Hook の制約
@@ -74,9 +74,9 @@ transcript の時刻は小数秒付きで、jq の `fromdateiso8601` に渡す�
 | Phase | 内容 | 完了条件 |
 |---|---|---|
 | 0. 検証 | 入力を記録するだけの hook をこのリポジトリに限定して入れる | `TMUX_PANE`、イベントの実際の順序、Claude のプロセスの特定方法を確認できる |
-| 1. 収集 | `ccmon-hook` と状態遷移 | fixture と並行書き込みのテストが通る |
-| 2. 一覧 | `ccmon list`、生存確認、削除 | 複数セッションが正しく表示される |
-| 3. 移動 | `ccmon jump` | 別の session・window・pane へ移動できる |
+| 1. 収集 | `tmux-ccmon-hook` と状態遷移 | fixture と並行書き込みのテストが通る |
+| 2. 一覧 | `tmux-ccmon list`、生存確認、削除 | 複数セッションが正しく表示される |
+| 3. 移動 | `tmux-ccmon jump` | 別の session・window・pane へ移動できる |
 | 4. TUI | fzf で ↑↓/j/k、Enter、r、q と自動更新 | 状態変化が数秒で反映され、選択位置が保たれる |
 | 5. 導入 | 全プロジェクトへの hook 登録と README | 初期設計書の受け入れ条件を満たす |
 
@@ -87,9 +87,9 @@ transcript の時刻は小数秒付きで、jq の `fromdateiso8601` に渡す�
 
 ## VM で Claude Code、ホストで tmux の構成
 
-- ホストの pane ID は `limactl shell <vm> env CCMON_HOST_PANE="$TMUX_PANE" ...` で渡す。`limactl shell` は `~/.ssh/config` を読まないため、`SendEnv` は使えない。
+- ホストの pane ID は `limactl shell <vm> env TMUX_CCMON_HOST_PANE="$TMUX_PANE" ...` で渡す。`limactl shell` は `~/.ssh/config` を読まないため、`SendEnv` は使えない。
 - hook は `host_pane` に記録する。`tmux_pane` に入れると、VM 側の生存確認が pane なしと判定して Ended にする。
-- `ccmon ui --vm` は `limactl shell` で `ccmon rows` を取得し、ホストの tmux で移動する。VM からホストへの接続経路は作らない。
+- `tmux-ccmon ui --vm` は `limactl shell` で `tmux-ccmon rows` を取得し、ホストの tmux で移動する。VM からホストへの接続経路は作らない。
 - VM の出力はホストの端末に表示されるので、制御文字を取り除く。
 
 ## Phase 0 の検証結果（Claude Code 2.1.337、tmux 3.6）

@@ -2,10 +2,10 @@
 
 # A stand-in claude records how it was called.
 setup() {
-  unset TMUX TMUX_PANE CCMON_VM CCMON_USAGE_INTERVAL
+  unset TMUX TMUX_PANE TMUX_CCMON_VM TMUX_CCMON_USAGE_INTERVAL
   export AGENT_MONITOR_STATE_DIR=$BATS_TEST_TMPDIR/state
   export CLAUDE_CONFIG_DIR=$BATS_TEST_TMPDIR/claude
-  CCMON=$BATS_TEST_DIRNAME/../bin/ccmon
+  CCMON=$BATS_TEST_DIRNAME/../bin/tmux-ccmon
   CALLS=$BATS_TEST_TMPDIR/calls
   mkdir -p "$CLAUDE_CONFIG_DIR" "$BATS_TEST_TMPDIR/bin"
   printf '#!/bin/sh\necho "$*" >>"%s"\n' "$CALLS" >"$BATS_TEST_TMPDIR/bin/claude"
@@ -47,7 +47,7 @@ calls() {
 
 @test "an interval of 0 turns the fetching off" {
   cache 600
-  CCMON_USAGE_INTERVAL=0 "$CCMON" rows >/dev/null
+  TMUX_CCMON_USAGE_INTERVAL=0 "$CCMON" rows >/dev/null
   [ "$(calls)" -eq 0 ]
 }
 

@@ -2,7 +2,7 @@
 
 setup() {
   export AGENT_MONITOR_STATE_DIR=$BATS_TEST_TMPDIR/state
-  HOOK=$BATS_TEST_DIRNAME/../hooks/ccmon-hook
+  HOOK=$BATS_TEST_DIRNAME/../hooks/tmux-ccmon-hook
   STATE=$AGENT_MONITOR_STATE_DIR/sessions/s1.json
 }
 
@@ -177,9 +177,9 @@ sub() { printf '{"agent_id":"%s","tool_name":"%s"}' "$1" "$2"; }
 }
 
 @test "records the host pane only when it looks like a pane id" {
-  CCMON_HOST_PANE=%12 send SessionStart
+  TMUX_CCMON_HOST_PANE=%12 send SessionStart
   [ "$(field .host_pane)" = %12 ]
-  CCMON_HOST_PANE='x;y' send SessionStart '{"source":"resume"}'
+  TMUX_CCMON_HOST_PANE='x;y' send SessionStart '{"source":"resume"}'
   [ "$(field '.host_pane // "none"')" = none ]
 }
 

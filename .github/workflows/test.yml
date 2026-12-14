@@ -20,7 +20,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y bats bsdextrautils jq shellcheck tmux
 
-      # apt's fzf lacks every() and --id-nth, which ccmon ui needs.
+      # apt's fzf lacks every() and --id-nth, which tmux-ccmon ui needs.
       - name: Install fzf
         env:
           FZF_VERSION: 0.75.0
@@ -31,7 +31,7 @@ jobs:
           sudo tar -xzf fzf.tar.gz -C /usr/local/bin fzf
 
       - name: shellcheck
-        run: shellcheck bin/ccmon hooks/ccmon-hook
+        run: shellcheck bin/tmux-ccmon hooks/tmux-ccmon-hook
 
       - name: bats
         env:
