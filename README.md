@@ -1,4 +1,4 @@
-# ccmon
+# tmux_cc_monitor
 
 tmux で並行して動かしている Claude Code セッションを一覧表示し、選んだセッションの pane に移動するツールです。
 
