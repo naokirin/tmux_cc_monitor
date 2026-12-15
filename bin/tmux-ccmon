@@ -582,7 +582,7 @@ drain() {
 # reply ID HOST_PANE ROW: shows the session's pane and sends it a few keys, so that a
 # dialog can be answered from the ui. The pane stays the same until q.
 reply() {
-  local ref=$1 host=$2 row=$3 id='' socket='' pane='' target shown colored key rest send choice note='' saved status done=
+  local ref=$1 host=$2 row=$3 id='' socket='' pane='' target shown colored key rest send choice line note='' saved status done=
   local -a tm=(tmux)
   if [[ -n ${TMUX_CCMON_VM-} ]]; then
     [[ $host =~ ^%[0-9]+$ && -n $TMUX ]] || { pause 'tmux-ccmon: no host pane recorded for this session'; return; }
@@ -601,7 +601,7 @@ reply() {
   while [[ -z $done ]]; do
     shown=$("${tm[@]}" capture-pane -p -t "$target" 2>/dev/null) || { pause 'tmux-ccmon: the pane is gone'; break; }
     colored=$("${tm[@]}" capture-pane -e -p -t "$target" 2>/dev/null)
-    printf '\e[H\e[2J%s\n1-9 Enter Esc arrows Tab Space: send  q: back  %s\n\n' "$row" "$note"
+    printf '\e[H\e[2J%s\n1-9 Enter Esc arrows Tab Space: send  i: type  q: back  %s\n\n' "$row" "$note"
     printf '%s\e[0m' "$(tail -n $((${FZF_LINES:-24} - 4)) <<<"$colored")"
 
     IFS= read -rsn1 -d '' -t 1 key
@@ -612,6 +612,17 @@ reply() {
     note=
     case $key in
       q) break ;;
+      i)
+        stty "$saved"
+        printf '\e[?7h\e[?25h\nline to type (empty: cancel)\n'
+        line=
+        IFS= read -e -r -p '> ' line || line=
+        stty -echo -icanon
+        printf '\e[?7l\e[?25l'
+        line=${line//[[:cntrl:]]/ }
+        [[ -n $line ]] || continue
+        send=text
+        ;;
       [1-9]) send=$key ;;
       $'\r' | $'\n') send=Enter ;;
       $'\t') send=Tab ;;
@@ -629,7 +640,7 @@ reply() {
           *) drain; continue ;;
         esac
         ;;
-      *) continue ;;
+      *) note='[i: type a line]'; continue ;;
     esac
     choice=
     [[ $send == @([1-9]|Enter|Space) ]] && choice=1
@@ -656,11 +667,22 @@ reply() {
       note='[the screen changed, nothing sent]'
       continue
     fi
-    "${tm[@]}" send-keys -t "$target" "$send"
+    if [[ $send == text ]]; then
+      # Pasted, a digit is text and picks no choice. No Enter follows: the user presses
+      # it after seeing where the line went.
+      "${tm[@]}" set-buffer -b tmux-ccmon -- "$line" &&
+        "${tm[@]}" paste-buffer -p -d -b tmux-ccmon -t "$target"
+      note='[typed; Enter sends it]'
+    else
+      "${tm[@]}" send-keys -t "$target" "$send"
+    fi
     # A second choice typed before the result shows could answer the next dialog.
     if [[ -n $choice ]]; then
       sleep 0.3
       drain
+    elif [[ $send == text ]]; then
+      # A paste takes Claude longer to draw than a key.
+      sleep 0.3
     else
       sleep 0.1
     fi

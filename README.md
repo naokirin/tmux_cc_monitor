@@ -78,7 +78,7 @@ tmux-ccmon ui
 |---|---|
 | ↑ / k、↓ / j | 選択 |
 | Enter | 選んだセッションの pane に移動 |
-| p | pane の画面を見て、権限確認や質問に回答（[返信モード](docs/usage.md#返信モード)） |
+| p | pane の画面を見て、回答や一行の入力（[返信モード](docs/usage.md#返信モード)） |
 | q、Esc | 終了 |
 
 常に表示せず、キー一つで呼び出すこともできます。`~/.tmux.conf` に次の行を書くと、`prefix` + `C-g` で開きます（[popup で呼び出す](docs/usage.md#popup-で呼び出す)）。

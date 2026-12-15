@@ -174,9 +174,35 @@ wait_sent() {
   key Down; wait_sent '2\r033[B'
   key Escape; wait_sent '2\r033[B033'
   key x
+  wait_screen 'i: type a line'
   key q
   wait_screen 'j/k: select'
   [ "$(sent)" = '2\r033[B033' ]
+}
+
+@test "i types a line into the pane without sending Enter" {
+  dialog_pane ''
+  key p
+  wait_screen 'q: back'
+  key i
+  wait_screen 'line to type'
+  t send-keys -t "$UI" -l '3 はい -x'
+  key Enter
+  wait_screen 'Enter sends it'
+  [ "$(<"$BATS_TEST_TMPDIR/keys")" = '3 はい -x' ]
+  key Enter
+  for _ in $(seq 100); do [[ $(sent) == *'\r' ]] && break; sleep 0.1; done
+  [[ $(sent) == *x'\r' ]]
+}
+
+@test "an empty line types nothing" {
+  dialog_pane ''
+  key p
+  wait_screen 'q: back'
+  key i
+  wait_screen 'line to type'
+  key Enter
+  key 2; wait_sent 2
 }
 
 @test "choices that arrive together are not sent" {
