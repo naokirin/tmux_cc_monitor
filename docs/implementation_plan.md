@@ -65,7 +65,7 @@ transcript の時刻は小数秒付きで、jq の `fromdateiso8601` に渡す�
 ## 終了検知と削除
 
 - この生存確認で Ended にしたセッションは、本体のイベントが届けば復帰する。
-- pane か Claude のプロセスがなくなったセッションは Ended にする。PID の再利用に備え、`/proc/<pid>/stat` の起動時刻も保存する。
+- pane か Claude のプロセスがなくなったセッションは Ended にする。PID の再利用に備え、`/proc/<pid>/stat` の起動時刻も保存する。PID を記録できなかったセッションは、pane の配下に `claude` プロセスがなければ Ended にする（起動から 30 秒は猶予）。
 - Ended は一覧から隠し、24 時間後にファイルを削除する。
 - `events.jsonl` は MVP では作らない。
 

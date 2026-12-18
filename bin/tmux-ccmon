@@ -10,6 +10,8 @@ shopt -s nullglob
 
 DIR=${AGENT_MONITOR_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/agent-monitor}
 KEEP_ENDED=86400
+# A hook may fire before the pane's shell has started claude.
+CLAUDE_GRACE=30
 # The screen can lag behind the hook that reported the prompt.
 SCREEN_GRACE=5
 # Long enough for the elapsed-seconds counter of a working Claude to change.
@@ -131,14 +133,31 @@ update() {
   ) 9>"$DIR/locks/$1.lock"
 }
 
-# Sets $target to session:window.pane, or fails if the pane is gone.
+# Sets $target to session:window.pane and $pane_pid, or fails if the pane is gone.
 find_pane() {
-  local socket=$1 pane=$2 id name
+  local socket=$1 pane=$2 id ppid name
   [[ -v PANES[$socket] ]] || PANES[$socket]=$(tmux -S "$socket" list-panes -a \
-    -F '#{pane_id} #{session_name}:#{window_index}.#{pane_index}' 2>/dev/null)
-  while read -r id name; do
-    [[ $id == "$pane" ]] && { target=$name; return; }
+    -F '#{pane_id} #{pane_pid} #{session_name}:#{window_index}.#{pane_index}' 2>/dev/null)
+  while read -r id ppid name; do
+    [[ $id == "$pane" ]] && { pane_pid=$ppid target=$name; return; }
   done <<<"${PANES[$socket]}"
+  return 1
+}
+
+# For sessions whose hook could not record the PID.
+pane_runs_claude() {
+  local comm pid stat
+  for comm in /proc/[0-9]*/comm; do
+    { [[ $(<"$comm") == claude ]]; } 2>/dev/null || continue
+    pid=${comm#/proc/} pid=${pid%/comm}
+    while [[ $pid -gt 1 ]]; do
+      [[ $pid == "$1" ]] && return 0
+      { stat=$(<"/proc/$pid/stat"); } 2>/dev/null || break
+      stat=${stat##*) }
+      stat=${stat#* }
+      pid=${stat%% *}
+    done
+  done
   return 1
 }
 
@@ -151,7 +170,7 @@ claude_alive() {
 
 collect() {
   local file now id base status waits seen ended started pid start socket pane transcript cwd repo branch task summary host
-  local target alive marker text i
+  local target pane_pid alive marker text i
   local -a suspects=() before=()
   now=${EPOCHSECONDS}
   for file in "$DIR"/sessions/*.json; do
@@ -166,6 +185,8 @@ collect() {
     alive=1 target=-
     [[ -n $pid ]] && ! claude_alive "$pid" "$start" && alive=
     [[ -n $socket && -n $pane ]] && ! find_pane "$socket" "$pane" && alive=
+    [[ -n $alive && -z $pid && $target != - ]] &&
+      ((now - started > CLAUDE_GRACE)) && ! pane_runs_claude "$pane_pid" && alive=
     # With neither to probe, only age can tell.
     [[ -z $pid && -z $pane ]] && ((now - ended > KEEP_ENDED)) && alive=
     if [[ -z $alive ]]; then

@@ -125,6 +125,24 @@ transcript() {
   [ "$status" -ne 0 ]
 }
 
+@test "a session without a recorded PID is ended once its pane runs no claude" {
+  local bin=$BATS_TEST_TMPDIR/bin
+  mkdir -p "$bin"
+  cp "$(command -v bash)" "$bin/claude"
+  tmux -S "$SOCK" -f /dev/null new-session -d "exec $bin/claude -c 'read -t 60'"
+  PANE=$(tmux -S "$SOCK" list-panes -a -F '#{pane_id}' | tail -1)
+  until [[ $(tmux -S "$SOCK" display -p -t "$PANE" '#{pane_current_command}') == claude ]]; do sleep 0.05; done
+  session running "$(in_pane | jq -c --argjson n "$NOW" '. + {started_at: ($n - 120)}')"
+  session fresh "$(in_pane | jq -c --argjson n "$NOW" '. + {started_at: $n}')"
+  pane x
+  session idle "$(in_pane | jq -c --argjson n "$NOW" '. + {started_at: ($n - 120)}')"
+  row running
+  row fresh
+  run row idle
+  [ "$status" -ne 0 ]
+  [ "$(field idle .base_status)" = ended ]
+}
+
 @test "ended sessions are deleted after a day" {
   session old "{\"base_status\": \"ended\", \"ended_at\": $((NOW - 90000))}"
   session new "{\"base_status\": \"ended\", \"ended_at\": $NOW}"

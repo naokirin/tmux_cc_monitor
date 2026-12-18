@@ -12,8 +12,11 @@ setup() {
   mkdir -p "$CLAUDE_CONFIG_DIR"
   mkdir -p "$SESSIONS" "$AGENT_MONITOR_STATE_DIR/locks"
 
-  t new-session -d -s work -x 120 -y 30 'sleep 120'
+  # Sessions here record no PID, so their pane must run a claude to stay listed.
+  cp "$(command -v bash)" "$BATS_TEST_TMPDIR/claude"
+  t new-session -d -s work -x 120 -y 30 "exec $BATS_TEST_TMPDIR/claude -c 'read -t 120'"
   TARGET=$(t list-panes -t work -F '#{pane_id}')
+  until [[ $(t display -p -t "$TARGET" '#{pane_current_command}') == claude ]]; do sleep 0.05; done
   session a 100
   t new-session -d -s mon -x 120 -y 30 -e AGENT_MONITOR_STATE_DIR="$AGENT_MONITOR_STATE_DIR" \
     -e CLAUDE_CONFIG_DIR="$CLAUDE_CONFIG_DIR" "$CCMON ui; sleep 120"
