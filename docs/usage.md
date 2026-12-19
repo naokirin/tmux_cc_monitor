@@ -7,7 +7,7 @@
 ## 画面の例
 
 ```text
-  tmux_cc_monitor v0.1.0   *Needs Input 1   Waiting 1   Working 1
+  tmux_cc_monitor v0.1.1   *Needs Input 1   Waiting 1   Working 1
 ──────────────────────────────────────────────────────────────────────────────
   REPOSITORY       BRANCH     TASK          STATUS        STARTED      UPDATED  TARGET    SUMMARY
   another-project  main       code-review   Waiting       11:00        11:05    work:2.1  この差分をレビューして
@@ -83,6 +83,8 @@ Background の間は、下側の Status に task の種類と説明を表示し�
 - 開発サーバーのように終了しない task があると、応答が終わっていても Background のままです。
 - `/tasks` などで task を止めても hook が発火しない場合は、次の操作まで Background のままになります。
 - `/loop` などの予約された実行は対象外で、次の実行までは Waiting です。
+
+Cursor も Claude Code のプラグインの hook を実行しますが、Cursor のセッションは記録しません。
 
 終了したセッションは一覧に出ません。記録は 24 時間後、次に一覧を表示したときに削除します。
 

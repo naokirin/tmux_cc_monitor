@@ -3,7 +3,7 @@
 tmux で並行して動かしている Claude Code セッションを一覧表示し、選んだセッションの pane に移動するツールです。
 
 ```text
-  tmux_cc_monitor v0.1.0   *Needs Input 1   Waiting 1   Working 1
+  tmux_cc_monitor v0.1.1   *Needs Input 1   Waiting 1   Working 1
 ──────────────────────────────────────────────────────────────────────────────
   REPOSITORY       BRANCH     TASK          STATUS        STARTED      UPDATED  TARGET    SUMMARY
   another-project  main       code-review   Waiting       11:00        11:05    work:2.1  この差分をレビューして

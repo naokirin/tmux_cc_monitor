@@ -105,7 +105,9 @@ repository_name() {
 main() {
   local input id event cwd dir state old=null meta='{}' new tmp
   input=$(cat)
-  { read -r id; read -r event; read -r cwd; } < <(jq -r '.session_id // "", .hook_event_name // "", .cwd // ""' <<<"$input")
+  # Cursor runs Claude Code's plugin hooks too, leaving sessions with no claude to probe.
+  { read -r id; read -r event; read -r cwd; } < <(jq -r 'select(has("cursor_version") | not)
+    | .session_id // "", .hook_event_name // "", .cwd // ""' <<<"$input")
   [[ $id =~ ^[A-Za-z0-9_-]+$ ]] || return
 
   dir=${AGENT_MONITOR_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/agent-monitor}

@@ -42,6 +42,12 @@ sub() { printf '{"agent_id":"%s","tool_name":"%s"}' "$1" "$2"; }
   send Notification '{"notification_type":"idle_prompt"}'; [ "$(field .status)" = waiting ]
 }
 
+@test "events from Cursor, which runs the same hooks, are not recorded" {
+  send SessionStart '{"cursor_version":"2026.10.16"}'
+  send Stop '{"cursor_version":"2026.10.16"}'
+  [ ! -e "$STATE" ]
+}
+
 @test "records the session when no ancestor process is claude" {
   local sock=$BATS_TEST_TMPDIR/sock input=$BATS_TEST_TMPDIR/input
   echo '{"session_id":"s1","hook_event_name":"SessionStart"}' >"$input"
