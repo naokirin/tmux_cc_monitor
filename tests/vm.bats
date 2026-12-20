@@ -10,6 +10,7 @@ setup() {
   OUTER=$BATS_TEST_TMPDIR/outer
   VM=$BATS_TEST_TMPDIR/vm
   SESSIONS=$VM/state/sessions
+  export AGENT_MONITOR_STATE_DIR=$BATS_TEST_TMPDIR/host
   mkdir -p "$SESSIONS" "$VM/state/locks" "$VM/home/.local/bin" "$BATS_TEST_TMPDIR/bin"
   ln -s "$CCMON" "$VM/home/.local/bin/tmux-ccmon"
   cat >"$BATS_TEST_TMPDIR/bin/limactl" <<SH
@@ -58,6 +59,15 @@ wait_screen() {
   return 1
 }
 
+# wait_pane PANE TEXT: a ui that opens a pane while it is still drawing takes it as changed.
+wait_pane() {
+  for _ in $(seq 100); do
+    t capture-pane -p -t "$1" | grep -q -- "$2" && return
+    sleep 0.05
+  done
+  return 1
+}
+
 viewing() { t display -p -c "$(t list-clients -F '#{client_name}')" '#{pane_id}'; }
 
 @test "lists the VM's sessions and enter jumps to the host pane" {
@@ -83,11 +93,12 @@ viewing() { t display -p -c "$(t list-clients -F '#{client_name}')" '#{pane_id}'
 @test "p sends keys to the host pane" {
   start_ui
   t respawn-pane -k -t "$TARGET" "stty raw -echo; printf DIALOG; exec cat >'$BATS_TEST_TMPDIR/keys'"
+  wait_pane "$TARGET" DIALOG
   t send-keys -t "$UI" p
   wait_screen DIALOG
   t send-keys -t "$UI" 1
   for _ in $(seq 100); do [ -s "$BATS_TEST_TMPDIR/keys" ] && break; sleep 0.1; done
-  [ "$(<"$BATS_TEST_TMPDIR/keys")" = 1 ]
+  [ "$(<"$BATS_TEST_TMPDIR/keys")" = 1 ] || { screen >&2; false; }
 }
 
 @test "a session without a host pane says why enter does nothing" {
@@ -137,4 +148,60 @@ viewing() { t display -p -c "$(t list-clients -F '#{client_name}')" '#{pane_id}'
   UI=$(t list-panes -t mon -F '#{pane_id}')
   wait_screen 'repo-a.*Working.*the prompt'
   [ "$(jq -r .status "$SESSIONS/a.json")" = needs_input ]
+}
+
+# local_session ID PANE: a session of the host's own Claude.
+local_session() {
+  mkdir -p "$AGENT_MONITOR_STATE_DIR/sessions" "$AGENT_MONITOR_STATE_DIR/locks"
+  jq -nc --arg id "$1" --arg s "$SOCK" --arg p "$2" --argjson now "$(date +%s)" \
+    '{session_id: $id, base_status: "waiting", status: "waiting", pending: [], started_at: $now,
+      last_event_at: $now, repository: "repo-\($id)", tmux_socket: $s, tmux_pane: $p}' \
+    >"$AGENT_MONITOR_STATE_DIR/sessions/$1.json"
+}
+
+@test "lists the host's sessions with the VM's, each marked with where it runs" {
+  start_ui
+  local_session b "$TARGET"
+  wait_screen 'Host *repo-b'
+  screen | grep -q 'ENV *REPOSITORY' || { screen >&2; false; }
+  screen | grep -q 'VM *repo-a'
+  [ "$(screen | grep -o 'repo-[ab]' | head -2 | tr '\n' ,)" = 'repo-a,repo-b,' ]
+}
+
+@test "enter and p act on the pane of a host session" {
+  start_ui
+  t new-window -d -t work "stty raw -echo; printf DIALOG; exec cat >'$BATS_TEST_TMPDIR/keys'"
+  local pane
+  pane=$(t list-panes -s -t work -F '#{pane_id}' | tail -1)
+  local_session b "$pane"
+  wait_screen 'Host *repo-b'
+  wait_pane "$pane" DIALOG
+  t send-keys -t "$UI" j
+  wait_screen '^> Host *repo-b'
+  t send-keys -t "$UI" p
+  wait_screen DIALOG
+  t send-keys -t "$UI" 1
+  for _ in $(seq 100); do [ -s "$BATS_TEST_TMPDIR/keys" ] && break; sleep 0.1; done
+  [ "$(<"$BATS_TEST_TMPDIR/keys")" = 1 ]
+  # Keys typed right after a choice are dropped.
+  sleep 0.5
+  t send-keys -t "$UI" q
+  wait_screen 'j/k: select'
+  t send-keys -t "$UI" Enter
+  for _ in $(seq 100); do [ "$(viewing)" = "$pane" ] && break; sleep 0.1; done
+  [ "$(viewing)" = "$pane" ]
+}
+
+@test "keeps listing the host's sessions while the VM cannot be reached" {
+  touch "$VM/down"
+  local_session b ''
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" TMUX_CCMON_VM=testvm "$CCMON" refresh "$BATS_TEST_TMPDIR/rows"
+  grep -q 'Host *repo-b' "$BATS_TEST_TMPDIR/rows"
+  grep -q 'cannot reach VM testvm' "$BATS_TEST_TMPDIR/message"
+}
+
+@test "a VM cannot pass its session off as the host's" {
+  session a local
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" TMUX_CCMON_VM=testvm "$CCMON" refresh "$BATS_TEST_TMPDIR/rows"
+  [ "$(awk -F '\t' '$1 == "a" { print "[" $2 "]" }' "$BATS_TEST_TMPDIR/rows")" = '[]' ]
 }

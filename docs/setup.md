@@ -80,7 +80,7 @@ jq -r .hook_path ~/.local/state/agent-monitor/sessions/*.json
 | 症状 | 確認すること |
 |---|---|
 | 一覧に何も出ない | `claude plugin list` で tmux-ccmon が enabled か。Claude Code を導入後に起動したか |
-| 状態ファイルが作られない | `ls ~/.local/state/agent-monitor/sessions/`。`jq` と `flock` が Claude Code の `PATH` にあるか |
+| 状態ファイルが作られない | `ls ~/.local/state/agent-monitor/sessions/`。`jq` と `flock` が Claude Code の `PATH` にあるか。どちらかがないと、hook はエラーを出さずに終わります |
 | Enter で移動しない | monitor の下部に理由が出ます。monitor と対象が同じ tmux サーバーにあるか |
 | TARGET が `-` | Claude Code を tmux の外で起動しています |
 

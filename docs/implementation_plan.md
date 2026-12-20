@@ -89,7 +89,9 @@ transcript の時刻は小数秒付きで、jq の `fromdateiso8601` に渡す�
 
 - ホストの pane ID は `limactl shell <vm> env TMUX_CCMON_HOST_PANE="$TMUX_PANE" ...` で渡す。`limactl shell` は `~/.ssh/config` を読まないため、`SendEnv` は使えない。
 - hook は `host_pane` に記録する。`tmux_pane` に入れると、VM 側の生存確認が pane なしと判定して Ended にする。
-- `tmux-ccmon ui --vm` は `limactl shell` で `tmux-ccmon rows` を取得し、ホストの tmux で移動する。VM からホストへの接続経路は作らない。
+- `tmux-ccmon ui --vm` は `limactl shell` で `tmux-ccmon raw` を取得し、ホストの tmux で移動する。VM からホストへの接続経路は作らない。
+- ホストのセッションも同じ一覧に並べる。列幅がそろうように、VM は整形前の行を送り、ホストがまとめて並べ替えて整形する。
+- ホストの行は host pane の欄を `local` にして区別する。VM の行の `local` は消し、VM の行がホストの pane を操作できないようにする。
 - VM の出力はホストの端末に表示されるので、制御文字を取り除く。
 
 ## Phase 0 の検証結果（Claude Code 2.1.337、tmux 3.6）
@@ -107,3 +109,10 @@ transcript の時刻は小数秒付きで、jq の `fromdateiso8601` に渡す�
 - 約 0.3 秒で承認した場合、`Notification(permission_prompt)` は来ない。
 - サブエージェントの権限確認を拒否すると、そのエージェントの `SubagentStop` が来て権限待ちが解除される。
 - バックグラウンドタスクの通知は、`<task-notification>` で始まる `UserPromptSubmit` として届く。
+
+## macOS
+
+- `/proc` がないので、プロセスは `ps` で調べる（`lib/proc.bash`）。Claude のプロセスは `ucomm` が `claude` になる（macOS で確認）。
+- 開始時刻は `lstart` の文字列を保存する。ロケールとタイムゾーンで形式が変わるので、固定して取得する。
+- ロックは Linux と同じく `flock` を使う（Homebrew で導入する）。
+- `setsid` と `timeout` がないので、使用率の更新は内蔵のタイムアウトで実行する。

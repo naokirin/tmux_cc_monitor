@@ -8,7 +8,7 @@
 
 ```bash
 bats tests
-shellcheck bin/tmux-ccmon hooks/tmux-ccmon-hook
+shellcheck bin/tmux-ccmon hooks/tmux-ccmon-hook lib/proc.bash
 ```
 
 `main` への push と pull request では、GitHub Actions（`.github/workflows/test.yml`）が同じ 2 つを実行します。

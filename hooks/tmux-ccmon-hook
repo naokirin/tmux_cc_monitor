@@ -3,6 +3,8 @@
 # hook must not disturb the session.
 exec >/dev/null 2>&1
 umask 077
+# shellcheck source=lib/proc.bash
+. "${BASH_SOURCE[0]%/*}/../lib/proc.bash" || exit 0
 
 # shellcheck disable=SC2016
 TRANSITION='
@@ -81,16 +83,14 @@ def task: .type + (if (.description // "") == "" or .description == .command the
 
 # Sets $claude_pid and $claude_start. The start time guards against PID reuse.
 find_claude() {
-  local pid=$PPID stat fields
+  local pid=$PPID
   claude_pid='' claude_start=''
-  while [[ $pid -gt 1 && -r /proc/$pid/stat ]]; do
-    stat=$(<"/proc/$pid/stat")
-    read -ra fields <<<"${stat##*) }"
-    if [[ $(<"/proc/$pid/comm") == claude ]]; then
-      claude_pid=$pid claude_start=${fields[19]}
+  while [[ $pid -gt 1 ]] && proc_info "$pid"; do
+    if [[ $proc_comm == claude ]]; then
+      claude_pid=$pid claude_start=$proc_start
       return
     fi
-    pid=${fields[1]}
+    pid=$proc_ppid
   done
 }
 
@@ -127,7 +127,7 @@ main() {
       --arg host "${TMUX_CCMON_HOST_PANE-}" \
       '{repository: $repository, tmux_pane: $pane, tmux_socket: $socket, hook_path: $hook,
         host_pane: (if $host | test("^%[0-9]+$") then $host else "" end),
-        claude_pid: ($pid | tonumber? // null), claude_start: ($start | tonumber? // null)}
+        claude_pid: ($pid | tonumber? // null), claude_start: ($start | tonumber? // $start)}
        | with_entries(select(.value != "" and .value != null))')
   fi
 

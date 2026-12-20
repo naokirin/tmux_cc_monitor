@@ -143,6 +143,37 @@ transcript() {
   [ "$(field idle .base_status)" = ended ]
 }
 
+@test "without /proc, as on macOS, ps finds claude and tells when it is gone" {
+  export TMUX_CCMON_PROCFS=$BATS_TEST_TMPDIR/no-proc
+  local hook=$BATS_TEST_DIRNAME/../hooks/tmux-ccmon-hook claude=$BATS_TEST_TMPDIR/claude pid
+  cp "$(command -v bash)" "$claude"
+  echo '{"session_id":"a","hook_event_name":"SessionStart"}' >"$BATS_TEST_TMPDIR/input"
+  "$claude" -c '"$1" <"$2"; sleep 5; :' _ "$hook" "$BATS_TEST_TMPDIR/input" 3>&- &
+  pid=$!
+  until [[ -s $SESSIONS/a.json ]]; do sleep 0.05; done
+  [ "$(field a .claude_pid)" = "$pid" ]
+  [[ "$("$CCMON" list)" == *Idle* ]]
+  pkill -P "$pid"
+  kill "$pid"
+  wait "$pid" || true
+  "$CCMON" list
+  [ "$(field a .base_status)" = ended ]
+}
+
+@test "without /proc, a pane running claude keeps a session with no recorded PID" {
+  export TMUX_CCMON_PROCFS=$BATS_TEST_TMPDIR/no-proc
+  local claude=$BATS_TEST_TMPDIR/claude
+  cp "$(command -v bash)" "$claude"
+  tmux -S "$SOCK" -f /dev/null new-session -d "exec $claude -c 'read -t 60'"
+  PANE=$(tmux -S "$SOCK" list-panes -a -F '#{pane_id}')
+  until [[ $(tmux -S "$SOCK" display -p -t "$PANE" '#{pane_current_command}') == claude ]]; do sleep 0.05; done
+  session a "$(in_pane | jq -c --argjson at $((NOW - 100)) '. + {started_at: $at, base_status: "waiting", status: "waiting"}')"
+  [[ "$("$CCMON" list)" == *repo-a* ]]
+  tmux -S "$SOCK" respawn-pane -k -t "$PANE" 'sleep 60'
+  "$CCMON" list
+  [ "$(field a .base_status)" = ended ]
+}
+
 @test "ended sessions are deleted after a day" {
   session old "{\"base_status\": \"ended\", \"ended_at\": $((NOW - 90000))}"
   session new "{\"base_status\": \"ended\", \"ended_at\": $NOW}"

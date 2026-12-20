@@ -18,11 +18,11 @@ Claude Code の hook がセッションの状態をファイルに記録し、`t
 
 ## 必要なもの
 
-- Linux（プロセスの確認に `/proc` を使うため、macOS では Lima などの VM 内で使います）
-- Bash 5、tmux、jq、flock、git、column（util-linux）
+- Linux か macOS
+- Bash 5、tmux、jq、flock、git、column（macOS では `brew install bash tmux jq flock fzf`）
 - fzf（`tmux-ccmon ui` で使います。0.75 で確認しています。`every()` と `--id-nth` がない版では動きません）
 
-確認した環境は Claude Code 2.1.337、tmux 3.6、jq 1.8.2 です。
+確認した環境は Linux の Claude Code 2.1.337、tmux 3.6、jq 1.8.2 です。macOS では導入後の動作を確認していません。
 
 ## 導入
 
@@ -93,6 +93,6 @@ bind C-g display-popup -EE -w 90% -h 90% '~/.local/bin/tmux-ccmon ui --popup'
 |---|---|
 | [使い方の詳細](docs/usage.md) | コマンド、画面の見方、STATUS、返信モード、popup、制限 |
 | [試用、導入後の確認、更新、削除](docs/setup.md) | 導入せずに試す方法、うまくいかないときの確認 |
-| [VM で使う](docs/vm.md) | Claude Code を VM で、tmux をホストで動かす構成 |
+| [VM で使う](docs/vm.md) | Claude Code を VM で、tmux をホストで動かす構成。ホストの Claude Code との併用 |
 | [保存する情報](docs/data.md) | ファイルに残る内容と、残らない内容 |
 | [開発](docs/development.md) | テスト、CI、設計の記録 |

@@ -7,6 +7,9 @@ set -u -o pipefail
 ((BASH_VERSINFO[0] >= 5)) || { echo 'tmux-ccmon: bash 5 or later is required' >&2; exit 1; }
 umask 077
 shopt -s nullglob
+SELF=$(readlink -f "${BASH_SOURCE[0]}")
+# shellcheck source=lib/proc.bash
+. "${SELF%/bin/*}/lib/proc.bash"
 
 DIR=${AGENT_MONITOR_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/agent-monitor}
 KEEP_ENDED=86400
@@ -146,27 +149,18 @@ find_pane() {
 
 # For sessions whose hook could not record the PID.
 pane_runs_claude() {
-  local comm pid stat
-  for comm in /proc/[0-9]*/comm; do
-    { [[ $(<"$comm") == claude ]]; } 2>/dev/null || continue
-    pid=${comm#/proc/} pid=${pid%/comm}
+  local pid
+  for pid in $(claude_pids); do
     while [[ $pid -gt 1 ]]; do
       [[ $pid == "$1" ]] && return 0
-      { stat=$(<"/proc/$pid/stat"); } 2>/dev/null || break
-      stat=${stat##*) }
-      stat=${stat#* }
-      pid=${stat%% *}
+      proc_info "$pid" || break
+      pid=$proc_ppid
     done
   done
   return 1
 }
 
-claude_alive() {
-  local stat fields
-  { stat=$(<"/proc/$1/stat"); } 2>/dev/null || return
-  read -ra fields <<<"${stat##*) }"
-  [[ ${fields[19]} == "$2" ]]
-}
+claude_alive() { proc_info "$1" && [[ $proc_start == "$2" ]]; }
 
 collect() {
   local file now id base status waits seen ended started pid start socket pane transcript cwd repo branch task summary host
@@ -309,9 +303,10 @@ detail() {
 
 # One tab-separated line per session after a header line. Fields 1 and 2 are the session
 # id and the pane of the host's tmux, which is empty unless Claude runs in a VM.
-# With "detail", the fields after the 10th are those of detail().
+# With "detail", the fields after the 10th are those of detail(). With "keyed", the lines
+# after the header start with two more fields, the ones they are sorted by.
 table() {
-  local with_detail=${1-} started id updated repo branch task status target host summary label short
+  local with_detail=${1-} keyed=${2-} started id updated repo branch task status target host summary label short
   printf '\t'
   printf '\t%s' REPOSITORY BRANCH TASK STATUS STARTED UPDATED TARGET SUMMARY
   echo
@@ -327,6 +322,7 @@ table() {
     # A long name would push the summary off the right of the row.
     short=$branch
     ((${#short} <= 30)) || short=${short:0:27}...
+    [[ -z $keyed ]] || printf '%s\t' "$repo" "$started"
     printf '%s\t' "$id" "$host" "$repo" "$short" "$task" "$label" "$(stamp "$started")" "$(stamp "$updated")" "$target"
     printf '%s' "$summary"
     [[ -z $with_detail ]] || detail "$id" "$label" "$target" "$branch"
@@ -366,20 +362,46 @@ refresh_usage() {
   echo "$EPOCHSECONDS" >"$stamp"
   # Without hooks the session stays out of the list. The redirections keep the caller
   # from waiting on the output, and setsid lets it outlive a VM's shell.
-  (cd "$DIR" && exec setsid timeout 60 "$claude" -p /usage --no-session-persistence \
-    --strict-mcp-config --settings '{"disableAllHooks":true}') </dev/null >/dev/null 2>&1 &
+  local -a fetch=("$claude" -p /usage --no-session-persistence
+    --strict-mcp-config --settings '{"disableAllHooks":true}')
+  # macOS has neither command.
+  if command -v setsid >/dev/null && command -v timeout >/dev/null; then
+    (cd "$DIR" && exec setsid timeout 60 "${fetch[@]}") </dev/null >/dev/null 2>&1 &
+  else
+    (cd "$DIR" && run_limited 60 "${fetch[@]}") </dev/null >/dev/null 2>&1 &
+  fi
 }
 
-# "id<TAB>host pane<TAB>aligned columns<TAB>detail fields", for fzf to show the columns and
-# the detail, and act on the rest. The header line's detail field is the plan's usage,
-# which has to come from the machine Claude runs on.
+# Sets $usage to the plan's usage, which has to come from the machine Claude runs on.
+read_usage() {
+  usage=$(jq -r "$USAGE" "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" 2>/dev/null)
+}
+
+# align LAST USAGE TABLE: "id<TAB>host pane<TAB>aligned columns<TAB>detail fields", for fzf
+# to show the columns and the detail, and act on the rest. Fields 3 to LAST are the columns.
+# The header line's detail field is the usage.
+align() {
+  paste <(cut -f1,2 <<<"$3") <(cut -f3-"$1" <<<"$3" | column -t -s $'\t' | highlight) \
+    <(printf '%s\n' "$2"; tail -n +2 <<<"$3" | cut -f"$(($1 + 1))"-)
+}
+
 rows() {
   local t usage
   t=$(table detail)
-  usage=$(jq -r "$USAGE" "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" 2>/dev/null)
+  read_usage
   [[ -z $usage ]] || refresh_usage "${usage##* }"
-  paste <(cut -f1,2 <<<"$t") <(cut -f3-10 <<<"$t" | column -t -s $'\t' | highlight) \
-    <(printf '%s\n' "$usage"; tail -n +2 <<<"$t" | cut -f11-)
+  align 10 "$usage" "$t"
+}
+
+# What a VM sends to its host: the usage, then the keyed lines of the table, unaligned so
+# that the host can merge its own into them.
+raw_rows() {
+  local t usage
+  t=$(table detail keyed)
+  read_usage
+  [[ -z $usage ]] || refresh_usage "${usage##* }"
+  printf '%s\n' "$usage"
+  tail -n +2 <<<"$t"
 }
 
 # Runs a command for at most SECONDS. macOS has no timeout(1).
@@ -408,27 +430,57 @@ host_working_panes() {
   done 2>/dev/null <"${TMUX_CCMON_UI_DIR-}/rows"
 }
 
-# The VM's output reaches this terminal, so every control character is dropped and the
-# color is added on this side.
-vm_rows() {
-  local out t working
+# The VM's output reaches this terminal, so every control character but tab and newline is
+# dropped.
+vm_raw() {
+  local out working
   out=$(mktemp) || return
   host_working_panes
   # limactl would otherwise read the keystrokes meant for fzf.
   # shellcheck disable=SC2016
   if run_limited "$VM_TIMEOUT" limactl shell --workdir / "$TMUX_CCMON_VM" \
-    sh -c 'NO_COLOR=1 TMUX_CCMON_WORKING_PANES="$1" "$HOME/.local/bin/tmux-ccmon" rows' sh "$working" \
+    sh -c 'TMUX_CCMON_WORKING_PANES="$1" "$HOME/.local/bin/tmux-ccmon" raw' sh "$working" \
     </dev/null >"$out"; then
-    t=$(LC_ALL=C tr -d '\000-\010\013-\037\177' <"$out")
+    LC_ALL=C tr -d '\000-\010\013-\037\177' <"$out"
     rm -f "$out"
-    highlight <<<"$t"
   else
     rm -f "$out"
     return 1
   fi
 }
 
-source_rows() { if [[ -n ${TMUX_CCMON_VM-} ]]; then vm_rows; else rows; fi; }
+# env_column NAME [PANE]: adds the ENV column to keyed lines. PANE replaces the host pane;
+# "local" there marks this machine's sessions, so no line from a VM may keep it.
+env_column() {
+  awk -F '\t' -v OFS='\t' -v name="$1" -v pane="${2-}" 'NF {
+    if (pane != "") $4 = pane; else if ($4 == "local") $4 = ""
+    $4 = $4 OFS name
+    print
+  }'
+}
+
+# This machine's sessions and the VM's in one list. Fails if the VM cannot be reached,
+# after printing its sessions as last seen.
+merged_rows() {
+  local vm mine='' lines header here=Host failed=0 cache=${TMUX_CCMON_UI_DIR:+$TMUX_CCMON_UI_DIR/vm}
+  if vm=$(vm_raw); then
+    [[ -z $cache ]] || printf '%s\n' "$vm" >"$cache"
+  else
+    failed=1 vm=
+    [[ -r $cache ]] && vm=$(<"$cache")
+  fi
+  [[ $OSTYPE == darwin* ]] && here=Mac
+  # A host that runs no Claude of its own may lack these.
+  command -v jq >/dev/null && command -v flock >/dev/null &&
+    mine=$(table detail keyed | tail -n +2)
+  lines=$({ tail -n +2 <<<"$vm" | env_column VM; env_column "$here" local <<<"$mine"; } |
+    sort -t $'\t' -k1,1 -k2,2n | cut -f3-)
+  printf -v header '\t%s' '' ENV REPOSITORY BRANCH TASK STATUS STARTED UPDATED TARGET SUMMARY
+  align 11 "${vm%%$'\n'*}" "$header${lines:+$'\n'$lines}"
+  return "$failed"
+}
+
+source_rows() { if [[ -n ${TMUX_CCMON_VM-} ]]; then merged_rows; else rows; fi; }
 
 # The slow part stays out of fzf's reload, which blocks the cursor while --track
 # looks for the selected row.
@@ -439,15 +491,17 @@ refresh() {
   mkdir "$file.lock" 2>/dev/null || return 0
   # shellcheck disable=SC2064
   trap "rmdir $(printf '%q' "$file.lock")" EXIT
-  if ! source_rows >"$file.tmp"; then
+  local failed=
+  source_rows >"$file.tmp" || failed=1
+  mv -f "$file.tmp" "$file" || return
+  if [[ -n $failed ]]; then
     : >"$file.failed"
     printf 'cannot reach VM %s\n' "${TMUX_CCMON_VM-}" >"$message"
     # shellcheck disable=SC2016
-    printf '%s\n' 'transform-footer:"$TMUX_CCMON_SELF" footer {4..}'
-    return
+    printf '%s' 'transform-footer("$TMUX_CCMON_SELF" footer {4..})+'
+  elif [[ -e $file.failed ]]; then
+    rm -f "$file.failed" "$message"
   fi
-  mv -f "$file.tmp" "$file" || return
-  [[ -e $file.failed ]] && rm -f "$file.failed" "$message"
   printf 'reload-sync:cat %q' "$file"
 }
 
@@ -545,11 +599,13 @@ jump_host() {
   tmux switch-client -Z -t "$1"
 }
 
+remote() { [[ -n ${TMUX_CCMON_VM-} && $1 != local ]]; }
+
 # Prints the ui's footer after jumping to the session whose id and host pane are given.
 # Prints the fzf action that follows the jump.
 enter() {
   local error
-  if [[ -n ${TMUX_CCMON_VM-} ]]; then
+  if remote "${2-}"; then
     error=$(jump_host "${2-}" 2>&1)
   else
     error=$(jump "${1-}" 2>&1)
@@ -563,7 +619,7 @@ enter() {
   echo 'transform-footer:"$TMUX_CCMON_SELF" footer {4..}'
 }
 
-# Read with bash alone, since the host of a VM has no jq.
+# Read with bash alone, since the host of a VM may have no jq.
 title() {
   local manifest
   manifest=$(cat "${TMUX_CCMON_SELF%/bin/*}/.claude-plugin/plugin.json" 2>/dev/null)
@@ -605,7 +661,9 @@ drain() {
 reply() {
   local ref=$1 host=$2 row=$3 id='' socket='' pane='' target shown colored key rest send choice line note='' saved status done=
   local -a tm=(tmux)
-  if [[ -n ${TMUX_CCMON_VM-} ]]; then
+  local vm=
+  remote "$host" && vm=1
+  if [[ -n $vm ]]; then
     [[ $host =~ ^%[0-9]+$ && -n $TMUX ]] || { pause 'tmux-ccmon: no host pane recorded for this session'; return; }
     pane=$host
   else
@@ -672,7 +730,7 @@ reply() {
       continue
     fi
     # The session may have ended and left a shell in the pane.
-    if [[ -z ${TMUX_CCMON_VM-} ]] && ! { find_session "$ref" 2>/dev/null && [[ $pane == "$target" ]]; }; then
+    if [[ -z $vm ]] && ! { find_session "$ref" 2>/dev/null && [[ $pane == "$target" ]]; }; then
       pause 'tmux-ccmon: the session is gone'
       break
     fi
@@ -718,7 +776,7 @@ ui() {
   # shellcheck disable=SC2064
   trap "rm -rf $(printf '%q' "$tmp")" EXIT
   # The bindings reach these through the environment, so no path has to be quoted into them.
-  TMUX_CCMON_SELF=$(readlink -f "${BASH_SOURCE[0]}")
+  TMUX_CCMON_SELF=$SELF
   export TMUX_CCMON_SELF TMUX_CCMON_UI_DIR=$tmp TMUX_CCMON_VM=${1-} TMUX_CCMON_POPUP=${2-}
   # shellcheck disable=SC2016
   show_footer='transform-footer:"$TMUX_CCMON_SELF" footer {4..}'
@@ -742,12 +800,10 @@ ui() {
 
 # Prints "pid:N" for the claude process this command runs under, if any.
 claude_ancestor() {
-  local pid=$PPID stat fields
-  while [[ $pid -gt 1 && -r /proc/$pid/stat ]]; do
-    [[ $(<"/proc/$pid/comm") == claude ]] && { echo "pid:$pid"; return; }
-    stat=$(<"/proc/$pid/stat")
-    read -ra fields <<<"${stat##*) }"
-    pid=${fields[1]}
+  local pid=$PPID
+  while [[ $pid -gt 1 ]] && proc_info "$pid"; do
+    [[ $proc_comm == claude ]] && { echo "pid:$pid"; return; }
+    pid=$proc_ppid
   done
   return 1
 }
@@ -799,7 +855,7 @@ name() {
   update "$id" '.task_name = $name' --arg name "$1"
 }
 
-# With --vm this machine only displays, and keeps no state of its own.
+# With --vm the state dir is left to the hook: a host may run no Claude of its own.
 [[ ${1-} == ui && ${2-} == --vm || -n ${TMUX_CCMON_VM-} ]] || mkdir -p "$DIR/sessions" "$DIR/locks" || exit
 case ${1-} in
   ui)
@@ -816,6 +872,8 @@ case ${1-} in
     fi
     ;;
   rows) rows ;;
+  # Internal: what ui --vm reads from a VM.
+  raw) raw_rows ;;
   list) list ;;
   # Internal: the ui's key bindings.
   refresh) refresh "$2" ;;

@@ -1,6 +1,6 @@
 {
   "name": "tmux-ccmon",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Records Claude Code session state for the tmux-ccmon tmux monitor",
   "author": { "name": "naokirin" }
 }

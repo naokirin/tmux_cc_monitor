@@ -40,7 +40,7 @@
 |---|---|
 | `tmux-ccmon ui` | 対話的な一覧。2 秒ごとに更新します |
 | `tmux-ccmon ui --popup` | 同じ一覧で、pane に移動すると終了します（[popup で呼び出す](#popup-で呼び出す)） |
-| `tmux-ccmon ui --vm 名前` | Lima の VM のセッションを一覧表示し、ホストの tmux の pane に移動します |
+| `tmux-ccmon ui --vm 名前` | Lima の VM とホストのセッションをまとめて一覧表示し、ホストの tmux の pane に移動します（[VM で使う](vm.md)） |
 | `tmux-ccmon list` | 一覧を 1 回だけ表示します |
 | `tmux-ccmon name 名前` | 実行元の Claude Code か、現在の pane のセッションに名前を付けます |
 | `tmux-ccmon name -t %3 名前` | pane ID かセッション ID を指定して名前を付けます |
